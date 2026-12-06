@@ -392,3 +392,78 @@ public final class DesignWorkshop extends Workshop {
 }
 ```
 * **Analisis Kenapa Aman:** Hanya ada **satu hierarki pewarisan** (`Workshop` $\rightarrow$ `CodingWorkshop`, `DesignWorkshop`), sedangkan `AdmissionPass` cukup menjadi satu *class* konkret.
+
+---
+
+## Lampiran: Alur Pemanggilan Lengkap (`Main` & File Pendukung)
+
+### 1. File Pendukung (`Attendee.java`)
+```java
+public record Attendee(String name, boolean campusMember, int age) {}
+```
+
+### 2. `Main.java` Sebelum Refactoring (`Change_Preventers/Latihan_Change_Preventers_Java/src/Main.java`)
+```java
+import java.time.LocalDate;
+
+public final class Main {
+    public static void main(String[] args) {
+        PricePreview preview = new PricePreview();
+        RegistrationDesk desk = new RegistrationDesk(new PaymentLedger());
+        Workshop coding = new CodingWorkshop();
+        Workshop design = new DesignWorkshop();
+
+        process(preview, desk, coding, new Attendee("Rani", true, 19));
+        process(preview, desk, design, new Attendee("Bima", false, 20));
+        process(preview, desk, coding, new Attendee("Dita", true, 15));
+
+        System.out.println(desk.buildDailyReport(LocalDate.of(2026, 11, 23)));
+    }
+
+    private static void process(PricePreview preview, RegistrationDesk desk,
+                                Workshop workshop, Attendee attendee) {
+        System.out.println(preview.quote(workshop, attendee));
+        try {
+            AdmissionPass pass = desk.register(workshop, attendee);
+            System.out.println(pass);
+        } catch (IllegalArgumentException error) {
+            System.out.println("Pendaftaran " + attendee.name() + " ditolak | "
+                    + error.getMessage());
+        }
+    }
+}
+```
+
+### 3. `Main.java` Sesudah Refactoring (`Change_Preventers/src/Main.java`)
+```java
+import java.time.LocalDate;
+
+public final class Main {
+    public static void main(String[] args) {
+        PricePreview preview = new PricePreview();
+        PaymentLedger ledger = new PaymentLedger();
+        RegistrationDesk desk = new RegistrationDesk(ledger);
+        DailyReport report = new DailyReport(ledger);
+        Workshop coding = new CodingWorkshop();
+        Workshop design = new DesignWorkshop();
+
+        process(preview, desk, coding, new Attendee("Rani", true, 19));
+        process(preview, desk, design, new Attendee("Bima", false, 20));
+        process(preview, desk, coding, new Attendee("Dita", true, 15));
+
+        System.out.println(report.buildDailyReport(LocalDate.of(2026, 11, 23)));
+    }
+
+    private static void process(PricePreview preview, RegistrationDesk desk,
+                                Workshop workshop, Attendee attendee) {
+        System.out.println(preview.quote(workshop, attendee));
+        try {
+            AdmissionPass pass = desk.register(workshop, attendee);
+            System.out.println(pass);
+        } catch (IllegalArgumentException error) {
+            System.out.println("Pendaftaran " + attendee.name() + " ditolak | "
+                    + error.getMessage());
+        }
+    }
+}
+```

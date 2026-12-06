@@ -416,3 +416,62 @@ public final class DeliveryVan extends DispatchVehicle {
 }
 ```
 * **Analisis Kenapa Aman:** `fuelLiters` adalah **state permanen** milik objek van yang terus dipakai lintas pemanggilan `refuel()` dan `dispatch()`.
+
+---
+
+## Lampiran: Alur Pemanggilan Lengkap (`Main` & File Pendukung)
+
+### 1. File Pendukung (`Parcel.java`)
+```java
+public record Parcel(String id, int weightKg) {
+    public Parcel {
+        if (weightKg < 1) {
+            throw new IllegalArgumentException("Berat paket minimal 1 kg.");
+        }
+    }
+}
+```
+
+### 2. `Main.java` Sebelum Refactoring (`OOA/Latihan_OOA_Java/src/Main.java`)
+```java
+public final class Main {
+    public static void main(String[] args) {
+        DispatchService service = new DispatchService(new RateCalculator(),
+                new DeliveryPromise(), new EmailNotifier(), new SmsNotifier());
+
+        DispatchVehicle bicycle = new DeliveryBicycle();
+        DeliveryVan van = new DeliveryVan();
+        van.refuel(2);
+
+        Order regular = new Order(new Parcel("PK-101", 2),
+                "REGULAR", "nisa@example.com", "EMAIL");
+        Order express = new Order(new Parcel("PK-102", 3),
+                "EXPRESS", "081234567890", "SMS");
+
+        service.process(regular, bicycle);
+        service.process(express, van);
+    }
+}
+```
+
+### 3. `Main.java` Sesudah Refactoring (`OOA/src/Main.java`)
+```java
+public final class Main {
+    public static void main(String[] args) {
+        DispatchService service = new DispatchService(new RateCalculator(),
+                new DeliveryPromise(), new EmailNotifier(), new SmsNotifier());
+
+        DispatchVehicle bicycle = new DeliveryBicycle();
+        DeliveryVan van = new DeliveryVan();
+        van.refuel(2);
+
+        Order regular = new Order(new Parcel("PK-101", 2),
+                new RegulerTypeDelivery(), "nisa@example.com", "EMAIL");
+        Order express = new Order(new Parcel("PK-102", 3),
+                new ExpressTypeDelivery(), "081234567890", "SMS");
+
+        service.process(regular, bicycle);
+        service.process(express, van);
+    }
+}
+```

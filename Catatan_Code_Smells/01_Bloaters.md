@@ -651,3 +651,129 @@ void reserve(int requestId, Equipment item, DateRange period) {
 public record Student(String id, String name, String email) {}
 ```
 * **Analisis Kenapa Aman:** `id`, `name`, dan `email` sudah langsung dibungkus di dalam satu entitas `Student` dan tidak dipecah-pecah lalu diulang bersama-sama sebagai parameter terpisah di banyak *class* lain.
+
+---
+
+## Lampiran: Alur Pemanggilan Lengkap (`Main` & File Pendukung)
+
+Bagian ini melengkapi seluruh *class* yang ikut dipanggil saat aplikasi dijalankan (di luar bagian yang langsung diubah pada tiap *code smell*).
+
+### 1. File Pendukung (`Equipment`, `Student`, `LoanRequestRepository`, `NotificationService`)
+```java
+// Equipment.java
+public record Equipment(String code, String name) {}
+
+// Student.java
+public record Student(String id, String name, String email) {}
+
+// LoanRequestRepository.java
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+public final class LoanRequestRepository {
+    private final Map<Integer, LoanRequest> requests = new LinkedHashMap<>();
+    private int nextId = 1;
+
+    int nextId() { return nextId++; }
+    void save(LoanRequest request) { requests.put(request.id, request); }
+
+    LoanRequest find(int id) {
+        LoanRequest request = requests.get(id);
+        if (request == null) {
+            throw new IllegalArgumentException("Pengajuan tidak ditemukan.");
+        }
+        return request;
+    }
+
+    List<LoanRequest> all() { return List.copyOf(requests.values()); }
+}
+
+// NotificationService.java (sesudah refactoring, membaca request.detail)
+import java.util.ArrayList;
+import java.util.List;
+
+public final class NotificationService {
+    private final List<String> outbox = new ArrayList<>();
+
+    void recordApproval(LoanRequest request) {
+        outbox.add(request.detail.student().email() + " | Pengajuan #" + request.id
+                + " disetujui untuk " + request.equipment.name()
+                + " (" + request.detail.period().starDate() + " s.d. " + request.detail.period().endDate() + ")");
+    }
+
+    List<String> outbox() { return List.copyOf(outbox); }
+}
+```
+
+### 2. `Main.java` Sebelum Refactoring (`Bloaters/Latihan_Bloaters_Java/src/Main.java`)
+```java
+import java.time.LocalDate;
+import java.time.YearMonth;
+import java.util.List;
+
+public final class Main {
+    public static void main(String[] args) {
+        Equipment camera = new Equipment("CAM-01", "Kamera");
+        Inventory inventory = new Inventory(List.of(camera));
+        LoanRequestRepository repository = new LoanRequestRepository();
+        NotificationService notifications = new NotificationService();
+        LoanRequestService service = new LoanRequestService(inventory, repository, notifications);
+        LoanRequestController controller = new LoanRequestController(service);
+
+        Student nisa = new Student("M001", "Nisa", "nisa@example.com");
+        Student bayu = new Student("M002", "Bayu", "bayu@example.com");
+        LocalDate submittedOn = LocalDate.of(2026, 11, 23);
+        LocalDate startDate = LocalDate.of(2026, 11, 26);
+        LocalDate endDate = LocalDate.of(2026, 11, 27);
+
+        int firstId = controller.submit(nisa, camera.code(), submittedOn,
+                startDate, endDate, "Dokumentasi proyek");
+        int secondId = controller.submit(bayu, camera.code(), submittedOn,
+                startDate, endDate, "Praktikum multimedia");
+
+        System.out.println("Reservasi sebelum persetujuan = " + inventory.reservationCount());
+        controller.approve(firstId, "PET-01");
+        controller.approve(secondId, "PET-01");
+        System.out.println("Reservasi setelah persetujuan = " + inventory.reservationCount());
+        System.out.println("Notifikasi persetujuan = " + notifications.outbox().size());
+        notifications.outbox().forEach(System.out::println);
+        controller.showSummary(YearMonth.from(submittedOn));
+    }
+}
+```
+
+### 3. `Main.java` Sesudah Refactoring (`Bloaters/src/Main.java`)
+```java
+import java.time.LocalDate;
+import java.time.YearMonth;
+import java.util.List;
+
+public final class Main {
+    public static void main(String[] args) {
+        Equipment camera = new Equipment("CAM-01", "Kamera");
+        Inventory inventory = new Inventory(List.of(camera));
+        LoanRequestRepository repository = new LoanRequestRepository();
+        NotificationService notifications = new NotificationService();
+        LoanRequestService service = new LoanRequestService(inventory, repository, notifications);
+        LoanSummaryReport summaryReport = new LoanSummaryReport();
+        LoanRequestController controller = new LoanRequestController(service, repository, summaryReport);
+
+        Student nisa = new Student("M001", "Nisa", "nisa@example.com");
+        Student bayu = new Student("M002", "Bayu", "bayu@example.com");
+        LocalDate submittedOn = LocalDate.of(2026, 11, 23);
+        DateRange period = new DateRange(LocalDate.of(2026, 11, 26), LocalDate.of(2026, 11, 27));
+
+        int firstId = controller.submit(camera.code(), new DetailLoanRequest(nisa, submittedOn, period, "Dokumentasi Proyek"));
+        int secondId = controller.submit(camera.code(), new DetailLoanRequest(bayu, submittedOn, period, "Praktikum Multimedia"));
+
+        System.out.println("Reservasi sebelum persetujuan = " + inventory.reservationCount());
+        controller.approve(firstId, "PET-01");
+        controller.approve(secondId, "PET-01");
+        System.out.println("Reservasi setelah persetujuan = " + inventory.reservationCount());
+        System.out.println("Notifikasi persetujuan = " + notifications.outbox().size());
+        notifications.outbox().forEach(System.out::println);
+        controller.showSummary(YearMonth.from(submittedOn));
+    }
+}
+```

@@ -321,3 +321,88 @@ boolean checkIn(String bookingId, LocalTime arrival) {
 }
 ```
 * **Analisis Kenapa Aman:** Meskipun `CheckInService` mendelegasikan pencarian, pencetakan, dan notifikasi ke `bookings`, `printer`, dan `notifier`, ia **bukan Middle Man** karena mengatur alur bisnis lengkap.
+
+---
+
+## Lampiran: Alur Pemanggilan Lengkap (`Main` & File Pendukung)
+
+### 1. File Pendukung (`Contact`, `MeetingRoom`, `BookingRepository`)
+```java
+// Contact.java
+public record Contact(String email) {}
+
+// MeetingRoom.java
+public record MeetingRoom(String code, int hourlyRate) {}
+
+// BookingRepository.java
+import java.util.HashMap;
+import java.util.Map;
+
+public final class BookingRepository {
+    private final Map<String, RoomBooking> bookings = new HashMap<>();
+
+    void save(RoomBooking booking) {
+        bookings.put(booking.id(), booking);
+    }
+
+    RoomBooking find(String bookingId) {
+        RoomBooking booking = bookings.get(bookingId);
+        if (booking == null) {
+            throw new IllegalArgumentException("Reservasi tidak ditemukan.");
+        }
+        return booking;
+    }
+}
+```
+
+### 2. `Main.java` Sebelum Refactoring (`Couplers/Latihan_Couplers_Java/src/Main.java`)
+```java
+import java.time.LocalTime;
+
+public final class Main {
+    public static void main(String[] args) {
+        BookingRepository repository = new BookingRepository();
+        Member member = new Member("Raka", new Contact("raka@example.com"));
+        MeetingRoom room = new MeetingRoom("R-2", 50_000);
+        RoomBooking booking = new RoomBooking("BK-101", member, room,
+                LocalTime.of(9, 0), LocalTime.of(10, 30));
+        repository.save(booking);
+
+        NotificationLog log = new NotificationLog();
+        CheckInService service = new CheckInService(new BookingLookup(repository),
+                new AccessPassPrinter(), new CheckInNotifier(log));
+
+        service.checkIn("BK-101", LocalTime.of(8, 50));
+        service.checkIn("BK-101", LocalTime.of(9, 5));
+        service.checkIn("BK-101", LocalTime.of(9, 10));
+        log.messages().forEach(System.out::println);
+        System.out.println("Total notifikasi: " + log.messages().size());
+    }
+}
+```
+
+### 3. `Main.java` Sesudah Refactoring (`Couplers/src/Main.java`)
+```java
+import java.time.LocalTime;
+
+public final class Main {
+    public static void main(String[] args) {
+        BookingRepository repository = new BookingRepository();
+        Member member = new Member("Raka", new Contact("raka@example.com"));
+        MeetingRoom room = new MeetingRoom("R-2", 50_000);
+        RoomBooking booking = new RoomBooking("BK-101", member, room,
+                LocalTime.of(9, 0), LocalTime.of(10, 30));
+        repository.save(booking);
+
+        NotificationLog log = new NotificationLog();
+        CheckInService service = new CheckInService(repository,
+                new AccessPassPrinter(), new CheckInNotifier(log));
+
+        service.checkIn("BK-101", LocalTime.of(8, 50));
+        service.checkIn("BK-101", LocalTime.of(9, 5));
+        service.checkIn("BK-101", LocalTime.of(9, 10));
+        log.messages().forEach(System.out::println);
+        System.out.println("Total notifikasi: " + log.messages().size());
+    }
+}
+```
