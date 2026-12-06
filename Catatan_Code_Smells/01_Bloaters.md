@@ -129,10 +129,65 @@ public final class LoanRequestService {
     private final LoanRequestRepository repository;
     private final NotificationService notifications;
 
+    LoanRequestService(Inventory inventory, LoanRequestRepository repository,
+                       NotificationService notifications) {
+        this.inventory = inventory;
+        this.repository = repository;
+        this.notifications = notifications;
+    }
+
     // Kelompok 1: Alur pengajuan & persetujuan peminjaman
-    LoanRequest submitRequest(...) { ... }
-    LoanRequest findRequest(int requestId) { ... }
-    boolean approveRequest(...) { ... }
+    LoanRequest submitRequest(Student student, String equipmentCode, LocalDate submittedOn,
+                              LocalDate startDate, LocalDate endDate, String purpose) {
+        if (student == null || student.id().isBlank()) {
+            throw new IllegalArgumentException("Peminjam wajib diisi.");
+        }
+        if (purpose == null || purpose.isBlank()) {
+            throw new IllegalArgumentException("Tujuan peminjaman wajib diisi.");
+        }
+        if (startDate == null || endDate == null) {
+            throw new IllegalArgumentException("Periode peminjaman wajib diisi.");
+        }
+        if (startDate.isBefore(submittedOn) || endDate.isBefore(startDate)) {
+            throw new IllegalArgumentException("Periode peminjaman tidak valid.");
+        }
+        long loanDays = ChronoUnit.DAYS.between(startDate, endDate) + 1;
+        if (loanDays > 7) {
+            throw new IllegalArgumentException("Peminjaman maksimal tujuh hari.");
+        }
+        Equipment equipment = inventory.findEquipment(equipmentCode);
+        if (!inventory.isAvailable(equipment, startDate, endDate)) {
+            throw new IllegalArgumentException("Alat sudah dipesan pada periode tersebut.");
+        }
+
+        int id = repository.nextId();
+        LoanRequest request = new LoanRequest(id, student, equipment, submittedOn,
+                startDate, endDate, purpose.strip());
+        repository.save(request);
+        return request;
+    }
+
+    LoanRequest findRequest(int requestId) {
+        return repository.find(requestId);
+    }
+
+    boolean approveRequest(int requestId, String studentId, Equipment equipment,
+                           LocalDate startDate, LocalDate endDate, String staffId) {
+        LoanRequest request = repository.find(requestId);
+        if (!request.student.id().equals(studentId) || !request.equipment.equals(equipment)
+                || !request.startDate.equals(startDate) || !request.endDate.equals(endDate)) {
+            throw new IllegalArgumentException("Data pengajuan tidak cocok.");
+        }
+        if (!"Menunggu Persetujuan".equals(request.status)
+                || !inventory.isAvailable(equipment, startDate, endDate)) {
+            return false;
+        }
+
+        inventory.reserve(requestId, equipment, startDate, endDate);
+        request.markApproved(staffId);
+        notifications.recordApproval(request);
+        return true;
+    }
 
     // Kelompok 2: Pembuatan & pemformatan laporan bulanan
     String generateMonthlySummary(YearMonth month) {
@@ -141,9 +196,28 @@ public final class LoanRequestService {
         return formatSummary(month, totals);
     }
 
-    private List<LoanRequest> selectRequestsForMonth(YearMonth month) { ... }
-    private Map<String, Integer> countRequestsByStatus(List<LoanRequest> requests) { ... }
-    private String formatSummary(YearMonth month, Map<String, Integer> totals) { ... }
+    private List<LoanRequest> selectRequestsForMonth(YearMonth month) {
+        return repository.all().stream()
+                .filter(request -> YearMonth.from(request.submittedOn).equals(month))
+                .toList();
+    }
+
+    private Map<String, Integer> countRequestsByStatus(List<LoanRequest> requests) {
+        Map<String, Integer> totals = new LinkedHashMap<>();
+        totals.put("Disetujui", 0);
+        totals.put("Menunggu Persetujuan", 0);
+        for (LoanRequest request : requests) {
+            totals.merge(request.status, 1, Integer::sum);
+        }
+        return totals;
+    }
+
+    private String formatSummary(YearMonth month, Map<String, Integer> totals) {
+        StringBuilder summary = new StringBuilder("Ringkasan " + month);
+        totals.forEach((status, count) -> summary.append("\n").append(status)
+                .append(" = ").append(count));
+        return summary.toString();
+    }
 }
 ```
 * **Analisis Pelanggaran:** `LoanRequestService` mencampur **2 tanggung jawab berbeda**: mengelola alur pengajuan/persetujuan peminjaman **dan** menyusun laporan ringkasan bulanan.
@@ -192,10 +266,28 @@ public final class Inventory {
         this.equipment = List.copyOf(equipment);
     }
 
-    Equipment findEquipment(String code) { ... }
-    boolean isAvailable(Equipment item, DateRange period) { ... }
-    void reserve(int requestId, Equipment item, DateRange period) { ... }
-    int reservationCount() { return reservations.size(); }
+    Equipment findEquipment(String code) {
+        return equipment.stream().filter(item -> item.code().equals(code))
+                .findFirst().orElseThrow(() -> new IllegalArgumentException("Alat tidak ditemukan."));
+    }
+
+    boolean isAvailable(Equipment item, DateRange period) {
+        for (Reservation reservation : reservations) {
+            if (reservation.equipment().equals(item)
+                    && reservation.period().overlaps(period)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    void reserve(int requestId, Equipment item, DateRange period) {
+        reservations.add(new Reservation(requestId, item, period));
+    }
+
+    int reservationCount() {
+        return reservations.size();
+    }
 }
 ```
 * **Analisis Kenapa Aman:** Seluruh *method* di `Inventory` bekerja sama mengelola **satu domain tunggal yang kohesif** (daftar alat dan jadwal reservasinya).
@@ -214,15 +306,39 @@ public final class Inventory {
 ```java
 // Di LoanRequestService.java (6 parameter)
 LoanRequest submitRequest(Student student, String equipmentCode, LocalDate submittedOn,
-                          LocalDate startDate, LocalDate endDate, String purpose) { ... }
+                          LocalDate startDate, LocalDate endDate, String purpose) {
+    // validasi, cek inventory, simpan LoanRequest
+}
 
 // Di LoanRequestService.java (6 parameter)
 boolean approveRequest(int requestId, String studentId, Equipment equipment,
-                       LocalDate startDate, LocalDate endDate, String staffId) { ... }
+                       LocalDate startDate, LocalDate endDate, String staffId) {
+    LoanRequest request = repository.find(requestId);
+    if (!request.student.id().equals(studentId) || !request.equipment.equals(equipment)
+            || !request.startDate.equals(startDate) || !request.endDate.equals(endDate)) {
+        throw new IllegalArgumentException("Data pengajuan tidak cocok.");
+    }
+    if (!"Menunggu Persetujuan".equals(request.status)
+            || !inventory.isAvailable(equipment, startDate, endDate)) {
+        return false;
+    }
+    inventory.reserve(requestId, equipment, startDate, endDate);
+    request.markApproved(staffId);
+    notifications.recordApproval(request);
+    return true;
+}
 
 // Di LoanRequest.java (7 parameter)
 LoanRequest(int id, Student student, Equipment equipment, LocalDate submittedOn,
-            LocalDate startDate, LocalDate endDate, String purpose) { ... }
+            LocalDate startDate, LocalDate endDate, String purpose) {
+    this.id = id;
+    this.student = student;
+    this.equipment = equipment;
+    this.submittedOn = submittedOn;
+    this.startDate = startDate;
+    this.endDate = endDate;
+    this.purpose = purpose;
+}
 ```
 * **Analisis Pelanggaran:** `submitRequest` (6 parameter), `approveRequest` (6 parameter), dan constructor `LoanRequest` (7 parameter) seluruhnya melebihi batas 4 parameter.
 
@@ -232,11 +348,30 @@ LoanRequest(int id, Student student, Equipment equipment, LocalDate submittedOn,
 public record DetailLoanRequest(Student student, LocalDate submittedOn, DateRange period, String purpose) {}
 
 // 2. LoanRequestService.java (6 parameter -> 2 parameter)
-LoanRequest submitRequest(String equiepmentCode, DetailLoanRequest detail) { ... }
-boolean approveRequest(int requestId, String staffId) { ... }
+LoanRequest submitRequest(String equiepmentCode, DetailLoanRequest detail) {
+    validateDetail(detail);
+    Equipment equipment = findAvailableEquipment(equiepmentCode, detail.period());
+    return saveNewRequest(equipment, detail);
+}
+
+boolean approveRequest(int requestId, String staffId) {
+    LoanRequest request = repository.find(requestId);
+    if (!request.isPending()
+            || !inventory.isAvailable(request.equipment, request.detail.period())) {
+        return false;
+    }
+    inventory.reserve(requestId, request.equipment, request.detail.period());
+    request.markApproved(staffId);
+    notifications.recordApproval(request);
+    return true;
+}
 
 // 3. LoanRequest.java (7 parameter -> 3 parameter)
-LoanRequest(int id, Equipment equipment, DetailLoanRequest detail) { ... }
+LoanRequest(int id, Equipment equipment, DetailLoanRequest detail) {
+    this.id = id;
+    this.equipment = equipment;
+    this.detail = detail;
+}
 ```
 * **Penjelasan Perubahan:** Melalui **Introduce Parameter Object**, parameter formulir dibungkus ke `DetailLoanRequest` & `DateRange`; pada `approveRequest`, parameter yang sudah ada di `LoanRequest` dihapus sehingga tersisa 2 parameter (`requestId`, `staffId`).
 
@@ -334,8 +469,20 @@ public record Reservation(int requestId, Equipment equipment,
                           LocalDate startDate, LocalDate endDate) {}
 
 // 3. Di Inventory.java
-boolean isAvailable(Equipment item, LocalDate startDate, LocalDate endDate) { ... }
-void reserve(int requestId, Equipment item, LocalDate startDate, LocalDate endDate) { ... }
+boolean isAvailable(Equipment item, LocalDate startDate, LocalDate endDate) {
+    for (Reservation reservation : reservations) {
+        if (reservation.equipment().equals(item)
+                && !startDate.isAfter(reservation.endDate())
+                && !endDate.isBefore(reservation.startDate())) {
+            return false;
+        }
+    }
+    return true;
+}
+
+void reserve(int requestId, Equipment item, LocalDate startDate, LocalDate endDate) {
+    reservations.add(new Reservation(requestId, item, startDate, endDate));
+}
 ```
 * **Analisis Pelanggaran:** Pasangan `LocalDate startDate` dan `LocalDate endDate` selalu muncul berbarengan di `LoanRequest`, `Reservation`, `Inventory`, `LoanRequestService`, dan `LoanRequestController`.
 
@@ -362,8 +509,20 @@ public record DateRange(LocalDate starDate, LocalDate endDate) {
 
 // Reservation.java & Inventory.java setelah memakai DateRange
 public record Reservation(int requestId, Equipment equipment, DateRange period) {}
-boolean isAvailable(Equipment item, DateRange period) { ... }
-void reserve(int requestId, Equipment item, DateRange period) { ... }
+
+boolean isAvailable(Equipment item, DateRange period) {
+    for (Reservation reservation : reservations) {
+        if (reservation.equipment().equals(item)
+                && reservation.period().overlaps(period)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+void reserve(int requestId, Equipment item, DateRange period) {
+    reservations.add(new Reservation(requestId, item, period));
+}
 ```
 * **Penjelasan Perubahan:** Pasangan `startDate` dan `endDate` diekstrak menjadi `record DateRange` lengkap dengan validasi periode, `overlaps(...)`, dan `days()`.
 

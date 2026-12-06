@@ -14,12 +14,24 @@ Ringkasan lengkap 4 faktor **Couplers** berdasarkan materi `12 - Code Smell_ Cou
 
 ### B. Contoh Kode Java yang MASUK (`Couplers/Latihan_Couplers_Java/src/CheckInService.java`)
 ```java
-if (arrival.isBefore(booking.startsAt()) || !arrival.isBefore(booking.endsAt())) {
-    System.out.println(bookingId + " di luar jadwal.");
-    return false;
-}
+boolean checkIn(String bookingId, LocalTime arrival) {
+    RoomBooking booking = bookings.find(bookingId);
+    if (booking.checkedIn) {
+        System.out.println(bookingId + " sudah check-in.");
+        return false;
+    }
+    if (arrival.isBefore(booking.startsAt()) || !arrival.isBefore(booking.endsAt())) {
+        System.out.println(bookingId + " di luar jadwal.");
+        return false;
+    }
 
-...
+    int fee = calculateFee(booking);
+    booking.checkedInAt = arrival;
+    booking.checkedIn = true;
+    printer.print(booking, fee);
+    notifier.send(booking);
+    return true;
+}
 
 private int calculateFee(RoomBooking booking) {
     long minutes = ChronoUnit.MINUTES.between(booking.startsAt(), booking.endsAt());
@@ -91,7 +103,10 @@ boolean checkedIn;
 LocalTime checkedInAt;
 
 // Di CheckInService.java (membaca & mengubah field internal langsung)
-if (booking.checkedIn) { ... }
+if (booking.checkedIn) {
+    System.out.println(bookingId + " sudah check-in.");
+    return false;
+}
 booking.checkedInAt = arrival;
 booking.checkedIn = true;
 
@@ -115,7 +130,10 @@ void markCheckedIn(LocalTime arrival) {
 }
 
 // Di CheckInService.java
-if (booking.isCheckedIn()) { ... }
+if (booking.isCheckedIn()) {
+    System.out.println(bookingId + " sudah check-in.");
+    return false;
+}
 booking.markCheckedIn(arrival);
 
 // Di AccessPassPrinter.java
@@ -229,7 +247,23 @@ public final class CheckInService {
         this.printer = printer;
         this.notifier = notifier;
     }
-    ...
+    boolean checkIn(String bookingId, LocalTime arrival) {
+        RoomBooking booking = bookings.find(bookingId);
+        if (booking.isCheckedIn()) {
+            System.out.println(bookingId + " sudah check-in.");
+            return false;
+        }
+        if (!booking.isWithinSchedule(arrival)) {
+            System.out.println(bookingId + " di luar jadwal.");
+            return false;
+        }
+
+        int fee = booking.calculateFee();
+        booking.markCheckedIn(arrival);
+        printer.print(booking, fee);
+        notifier.send(booking);
+        return true;
+    }
 }
 
 // Di Main.java
@@ -242,8 +276,14 @@ CheckInService service = new CheckInService(repository,
 ```java
 boolean checkIn(String bookingId, LocalTime arrival) {
     RoomBooking booking = bookings.find(bookingId);
-    if (booking.isCheckedIn()) { ... return false; }
-    if (!booking.isWithinSchedule(arrival)) { ... return false; }
+    if (booking.isCheckedIn()) {
+        System.out.println(bookingId + " sudah check-in.");
+        return false;
+    }
+    if (!booking.isWithinSchedule(arrival)) {
+        System.out.println(bookingId + " di luar jadwal.");
+        return false;
+    }
 
     int fee = booking.calculateFee();
     booking.markCheckedIn(arrival);

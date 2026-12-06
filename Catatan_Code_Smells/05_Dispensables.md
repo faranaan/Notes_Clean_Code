@@ -124,8 +124,16 @@ int totalCredit = ReportRow.totalCredit(rows);
 public record ReportPeriod(LocalDate start, LocalDate end) {}
 
 // Sementara pengecekan rentangnya dikerjakan di luar (ReportService.java):
-if (deposit.date().compareTo(period.start()) >= 0
-        && deposit.date().compareTo(period.end()) <= 0) { ... }
+int countInPeriod(ReportPeriod period) {
+    int count = 0;
+    for (Deposit deposit : ledger.entries()) {
+        if (deposit.date().compareTo(period.start()) >= 0
+                && deposit.date().compareTo(period.end()) <= 0) {
+            count++;
+        }
+    }
+    return count;
+}
 ```
 * **Analisis Pelanggaran:** `ReportPeriod` hanya menjadi wadah pasif `start` dan `end`, padahal pengecekan apakah suatu tanggal masuk dalam periode tersebut adalah tanggung jawab alami `ReportPeriod`.
 
@@ -160,9 +168,20 @@ public record Member(String id, String name) {}
 ### B. Contoh Kode Java yang MASUK (`Dispensables/Latihan_Dispensables_Java/src/DepositLedger.java`)
 ```java
 import java.time.LocalDate;
-...
+import java.util.ArrayList;
+import java.util.List;
+
 public final class DepositLedger {
-    ...
+    private final List<Deposit> entries = new ArrayList<>();
+
+    void add(Deposit deposit) {
+        entries.add(deposit);
+    }
+
+    List<Deposit> entries() {
+        return List.copyOf(entries);
+    }
+
     // Method ini tidak pernah dipanggil oleh Main, ReportService, maupun class lain
     int weeklyCount(LocalDate weekStart) {
         return (int) entries.stream()
@@ -196,7 +215,24 @@ public final class DepositLedger {
 ### D. Contoh Kode Java yang TIDAK MASUK (`Dispensables/src/Main.java`)
 ```java
 public final class Main {
-    public static void main(String[] args) { ... }
+    public static void main(String[] args) {
+        Member nisa = new Member("M-01", "Nisa");
+        Member bayu = new Member("M-02", "Bayu");
+        WasteCategory plastic = new WasteCategory("Plastik", 2_000);
+        WasteCategory paper = new WasteCategory("Kertas", 1_000);
+        DepositLedger ledger = new DepositLedger();
+
+        ledger.add(new Deposit(nisa, plastic, LocalDate.of(2026, 11, 1), 3, true, false));
+        ledger.add(new Deposit(bayu, paper, LocalDate.of(2026, 11, 30), 4, true, false));
+
+        ReportPeriod period = new ReportPeriod(LocalDate.of(2026, 11, 1),
+                LocalDate.of(2026, 11, 30));
+        ReportService reports = new ReportService(ledger);
+        List<ReportRow> rows = reports.reportRows(period);
+        System.out.println(reports.dashboard(period, rows));
+        System.out.println();
+        System.out.println(new CsvExporter().render(rows));
+    }
 }
 ```
 * **Analisis Kenapa Aman:** `main` tidak dipanggil oleh *class* Java lain, tetapi merupakan titik masuk eksekusi JVM.
@@ -222,8 +258,16 @@ public final class ReportTitleBuilder {
 
 // Dipakai hanya oleh ReportService.java:
 private final ReportTitleBuilder titles = new ReportTitleBuilder();
-...
-return titles.build(period) + "\nSetoran tercatat: " + countInPeriod(period) ...
+
+String dashboard(ReportPeriod period, List<ReportRow> rows) {
+    int totalCredit = 0;
+    for (ReportRow row : rows) {
+        totalCredit += row.credit();
+    }
+    return titles.build(period) + "\nSetoran tercatat: " + countInPeriod(period)
+            + "\nSetoran masuk laporan: " + rows.size()
+            + "\nTotal kredit: Rp" + totalCredit;
+}
 ```
 * **Analisis Pelanggaran:** `ReportTitleBuilder` hanya memiliki 1 *method* berisi 1 baris penyusunan string dan hanya dipakai di `ReportService.dashboard(...)`.
 
@@ -242,8 +286,25 @@ String dashboard(ReportPeriod period, List<ReportRow> rows) {
 ### D. Contoh Kode Java yang TIDAK MASUK (`Dispensables/src/CsvExporter.java`)
 ```java
 public final class CsvExporter {
-    String render(List<ReportRow> rows) { ... }
-    private String escape(String field) { ... }
+    String render(List<ReportRow> rows) {
+        int totalCredit = ReportRow.totalCredit(rows);
+        StringBuilder csv = new StringBuilder("Nama,Kategori,BeratKg,Kredit\n");
+        for (ReportRow row : rows) {
+            csv.append(escape(row.memberName())).append(',')
+                    .append(escape(row.categoryName())).append(',')
+                    .append(row.weightKg()).append(',')
+                    .append(row.credit()).append('\n');
+        }
+        return csv.append("TOTAL,,,").append(totalCredit).toString();
+    }
+
+    private String escape(String field) {
+        if (field.contains(",") || field.contains("\"")
+                || field.contains("\n") || field.contains("\r")) {
+            return "\"" + field.replace("\"", "\"\"") + "\"";
+        }
+        return field;
+    }
 }
 ```
 * **Analisis Kenapa Aman:** `CsvExporter` memiliki tanggung jawab format CSV yang utuh (header, baris, total, dan *escaping* karakter khusus), sehingga layak berdiri sebagai *class* tersendiri.
@@ -278,7 +339,20 @@ public abstract class ExportTemplate {
 // CsvExporter.java
 public final class CsvExporter extends ExportTemplate {
     @Override
-    protected String render(List<ReportRow> rows) { ... }
+    protected String render(List<ReportRow> rows) {
+        int totalCredit = 0;
+        for (ReportRow row : rows) {
+            totalCredit += row.credit();
+        }
+        StringBuilder csv = new StringBuilder("Nama,Kategori,BeratKg,Kredit\n");
+        for (ReportRow row : rows) {
+            csv.append(escape(row.memberName())).append(',')
+                    .append(escape(row.categoryName())).append(',')
+                    .append(row.weightKg()).append(',')
+                    .append(row.credit()).append('\n');
+        }
+        return csv.append("TOTAL,,,").append(totalCredit).toString();
+    }
 }
 ```
 * **Analisis Pelanggaran:** `ExportTemplate` menyiapkan *Template Method* dengan `validateSettings()` kosong dan `footer()` selalu `""`, padahal hanya ada satu *subclass* (`CsvExporter`).
@@ -299,7 +373,13 @@ public final class CsvExporter {
         return csv.append("TOTAL,,,").append(totalCredit).toString();
     }
 
-    private String escape(String field) { ... }
+    private String escape(String field) {
+        if (field.contains(",") || field.contains("\"")
+                || field.contains("\n") || field.contains("\r")) {
+            return "\"" + field.replace("\"", "\"\"") + "\"";
+        }
+        return field;
+    }
 }
 
 // Di Main.java
@@ -310,7 +390,11 @@ System.out.println(new CsvExporter().render(rows));
 ### D. Contoh Kode Java yang TIDAK MASUK (`OOA/src/DeliveryType.java`)
 ```java
 // Contoh kontras yang sah di proyek lain (OOA/src): punya 2 implementasi nyata
-public interface DeliveryType { ... }
+public interface DeliveryType {
+    String label();
+    int calculateFee(Parcel parcel);
+    int estimateHours();
+}
 // Diimplementasikan oleh RegulerTypeDelivery dan ExpressTypeDelivery
 ```
 * **Analisis Kenapa Aman:** Abstraksi `DeliveryType` di `OOA/src` bukan spekulasi masa depan karena benar-benar dipakai oleh dua implementasi nyata (`RegulerTypeDelivery` dan `ExpressTypeDelivery`).

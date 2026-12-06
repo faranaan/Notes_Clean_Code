@@ -42,8 +42,15 @@ public final class RegistrationDesk {
         return heading + "\n" + formatReportTotals();
     }
 
-    private String formatReportHeading(LocalDate date) { ... }
-    private String formatReportTotals() { ... }
+    private String formatReportHeading(LocalDate date) {
+        String label = date.format(DateTimeFormatter.ofPattern("dd/MM/uuuu"));
+        return "Rekap harian " + label;
+    }
+
+    private String formatReportTotals() {
+        return "Jumlah pembayaran: " + ledger.count() + "\n"
+                + "Total penerimaan: Rp" + ledger.total();
+    }
 }
 ```
 * **Analisis Pelanggaran:** `RegistrationDesk` menanggung **2 alasan perubahan berbeda**: aturan pendaftaran peserta dan format rekap laporan harian.
@@ -102,9 +109,20 @@ public class DailyReport {
     private final PaymentLedger ledger;
 
     DailyReport(PaymentLedger ledger){ this.ledger = ledger; }
-    String buildDailyReport(LocalDate date) { ... }
-    private String formatReportHeading(LocalDate date) { ... }
-    private String formatReportTotals() { ... }
+    String buildDailyReport(LocalDate date) {
+        String heading = formatReportHeading(date);
+        return heading + "\n" + formatReportTotals();
+    }
+
+    private String formatReportHeading(LocalDate date) {
+        String label = date.format(DateTimeFormatter.ofPattern("dd/MM/uuuu"));
+        return "Rekap harian " + label;
+    }
+
+    private String formatReportTotals() {
+        return "Jumlah pembayaran: " + ledger.count() + "\n"
+                + "Total penerimaan: Rp" + ledger.total();
+    }
 }
 ```
 * **Analisis Kenapa Aman:** `DailyReport` hanya memiliki **satu tanggung jawab tunggal** (laporan harian) dan tidak ikut berubah saat aturan registrasi atau diskon berubah.
@@ -178,7 +196,16 @@ public final class PricePreview {
 ```java
 // Hierarki 1: Workshop
 public abstract class Workshop {
-    ...
+    private final String title;
+    private final int baseFee;
+
+    Workshop(String title, int baseFee) {
+        this.title = title;
+        this.baseFee = baseFee;
+    }
+
+    String title() { return title; }
+    int baseFee() { return baseFee; }
     abstract AdmissionPass issuePass(Attendee attendee);
 }
 public final class CodingWorkshop extends Workshop {
@@ -192,15 +219,35 @@ public final class DesignWorkshop extends Workshop {
 
 // Hierarki 2 (Paralel): AdmissionPass
 public abstract class AdmissionPass {
+    private final Workshop workshop;
+    private final Attendee attendee;
+
+    AdmissionPass(Workshop workshop, Attendee attendee) {
+        this.workshop = workshop;
+        this.attendee = attendee;
+    }
+
     abstract String accessCode();
     abstract String room();
-    ...
+
+    @Override
+    public String toString() {
+        int discount = attendee.campusMember() ? 10_000 : 0;
+        int displayedFee = workshop.baseFee() - discount;
+        return "Tiket " + accessCode() + " | " + workshop.title() + " | "
+                + attendee.name() + " | ruang " + room() + " | Rp" + displayedFee;
+    }
 }
 public final class CodingPass extends AdmissionPass {
+    CodingPass(CodingWorkshop workshop, Attendee attendee) { super(workshop, attendee); }
     @Override String accessCode() { return "COD"; }
     @Override String room() { return "Lab A"; }
 }
-public final class DesignPass extends AdmissionPass { ... }
+public final class DesignPass extends AdmissionPass {
+    DesignPass(DesignWorkshop workshop, Attendee attendee) { super(workshop, attendee); }
+    @Override String accessCode() { return "DSN"; }
+    @Override String room() { return "Studio B"; }
+}
 ```
 * **Analisis Pelanggaran:** Menambah workshop baru memaksa membuat *subclass* `Pass` pasangannya hanya untuk mengembalikan `accessCode()` dan `room()`.
 
@@ -213,7 +260,15 @@ public abstract class Workshop {
     private final String accessCode;
     private final String room;
 
-    Workshop(String title, int baseFee, String accessCode, String room) { ... }
+    Workshop(String title, int baseFee, String accessCode, String room) {
+        this.title = title;
+        this.baseFee = baseFee;
+        this.accessCode = accessCode;
+        this.room = room;
+    }
+
+    String title() { return title; }
+    int baseFee() { return baseFee; }
     String accessCode() { return accessCode; }
     String room() { return room; }
 
@@ -227,7 +282,12 @@ public final class AdmissionPass {
     private final Workshop workshop;
     private final Attendee attendee;
     private final DiscountMember discountMember = new DiscountMember();
-    ...
+
+    AdmissionPass(Workshop workshop, Attendee attendee) {
+        this.workshop = workshop;
+        this.attendee = attendee;
+    }
+
     @Override
     public String toString() {
         int displayedFee = discountMember.calculateFee(workshop, attendee);

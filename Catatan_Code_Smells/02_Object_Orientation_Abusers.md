@@ -148,7 +148,13 @@ public final class DeliveryVan extends DispatchVehicle {
     }
 
     @Override
-    String dispatch(Parcel parcel) { ... }
+    String dispatch(Parcel parcel) {
+        if (fuelLiters == 0) {
+            throw new IllegalStateException("Van kehabisan bahan bakar.");
+        }
+        fuelLiters--;
+        return parcel.id() + " berangkat dengan van";
+    }
 }
 ```
 * **Penjelasan Perubahan:** `refuel(int liters)` dihapus dari `DispatchVehicle` dan hanya dimiliki oleh `DeliveryVan`, sehingga `DeliveryBicycle` tidak lagi mewarisi *method* yang harus ditolak.
@@ -299,9 +305,21 @@ private String notifyRecipient(Order order, String trackingMessage) {
 public final class DeliveryVan extends DispatchVehicle {
     private int fuelLiters;
 
-    void refuel(int liters) { ... fuelLiters += liters; }
+    void refuel(int liters) {
+        if (liters < 1) {
+            throw new IllegalArgumentException("Jumlah bahan bakar harus positif.");
+        }
+        fuelLiters += liters;
+    }
+
     @Override
-    String dispatch(Parcel parcel) { ... fuelLiters--; ... }
+    String dispatch(Parcel parcel) {
+        if (fuelLiters == 0) {
+            throw new IllegalStateException("Van kehabisan bahan bakar.");
+        }
+        fuelLiters--;
+        return parcel.id() + " berangkat dengan van";
+    }
 }
 ```
 * **Analisis Kenapa Aman:** `fuelLiters` adalah **state permanen** milik objek van yang terus dipakai lintas pemanggilan `refuel()` dan `dispatch()`.
