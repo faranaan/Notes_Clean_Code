@@ -164,6 +164,14 @@ public final class NotificationLog {
 
 ### B. Contoh Kode Java yang MASUK (`Couplers/Latihan_Couplers_Java/src/CheckInNotifier.java`)
 ```java
+// Di Member.java (belum punya method delegasi email())
+public record Member(String name, Contact contact) {}
+
+// Di RoomBooking.java (belum punya memberEmail() dan roomCode())
+String id() { return id; }
+Member member() { return member; }
+MeetingRoom room() { return room; }
+
 // Di CheckInNotifier.java (3 rantai: booking -> member -> contact -> email)
 void send(RoomBooking booking) {
     String recipient = booking.member().contact().email();
@@ -321,6 +329,136 @@ boolean checkIn(String bookingId, LocalTime arrival) {
 }
 ```
 * **Analisis Kenapa Aman:** Meskipun `CheckInService` mendelegasikan pencarian, pencetakan, dan notifikasi ke `bookings`, `printer`, dan `notifier`, ia **bukan Middle Man** karena mengatur alur bisnis lengkap.
+
+---
+
+## UML Hasil Refactoring (`Couplers/src`)
+
+Diagram berikut memodelkan seluruh **10 class/record** hasil refactoring pada folder [`Couplers/src`](../Couplers/src) beserta ketergantungannya.
+
+```mermaid
+classDiagram
+    class Contact {
+        <<record>>
+        +String email
+    }
+
+    class Member {
+        <<record>>
+        +String name
+        +Contact contact
+        ~email() String
+    }
+
+    class MeetingRoom {
+        <<record>>
+        +String code
+        +int hourlyRate
+    }
+
+    class NotificationLog {
+        -List~String~ messages
+        ~record(String message) void
+        ~messages() List~String~
+    }
+
+    class RoomBooking {
+        -String id
+        -Member member
+        -MeetingRoom room
+        -LocalTime startsAt
+        -LocalTime endsAt
+        -boolean checkedIn
+        -LocalTime checkedInAt
+        ~RoomBooking(String id, Member member, MeetingRoom room, LocalTime startsAt, LocalTime endsAt)
+        ~id() String
+        ~member() Member
+        ~room() MeetingRoom
+        ~startsAt() LocalTime
+        ~endsAt() LocalTime
+        ~isWithinSchedule(LocalTime arrival) boolean
+        ~calculateFee() int
+        ~isCheckedIn() boolean
+        ~checkedInAt() LocalTime
+        ~memberEmail() String
+        ~roomCode() String
+        ~markCheckedIn(LocalTime arrival) void
+    }
+
+    class BookingRepository {
+        -Map~String, RoomBooking~ bookings
+        ~save(RoomBooking booking) void
+        ~find(String bookingId) RoomBooking
+    }
+
+    class AccessPassPrinter {
+        ~print(RoomBooking booking, int fee) void
+    }
+
+    class CheckInNotifier {
+        -NotificationLog log
+        ~CheckInNotifier(NotificationLog log)
+        ~send(RoomBooking booking) void
+    }
+
+    class CheckInService {
+        -BookingRepository bookings
+        -AccessPassPrinter printer
+        -CheckInNotifier notifier
+        ~CheckInService(BookingRepository bookings, AccessPassPrinter printer, CheckInNotifier notifier)
+        ~checkIn(String bookingId, LocalTime arrival) boolean
+    }
+
+    class Main {
+        +main(String[] args)$ void
+    }
+
+    Member *-- Contact
+    RoomBooking o-- Member
+    RoomBooking o-- MeetingRoom
+    BookingRepository o-- RoomBooking
+    AccessPassPrinter ..> RoomBooking
+    CheckInNotifier o-- NotificationLog
+    CheckInNotifier ..> RoomBooking
+    CheckInService o-- BookingRepository
+    CheckInService o-- AccessPassPrinter
+    CheckInService o-- CheckInNotifier
+    CheckInService ..> RoomBooking
+    Main ..> BookingRepository
+    Main ..> Member
+    Main ..> Contact
+    Main ..> MeetingRoom
+    Main ..> RoomBooking
+    Main ..> NotificationLog
+    Main ..> CheckInService
+    Main ..> AccessPassPrinter
+    Main ..> CheckInNotifier
+```
+
+### Penjelasan Relasi Antarkelas (`Couplers/src`)
+
+| Class | Berhubungan dengan | Jenis Relasi | Karena bagian kode |
+|---|---|---|---|
+| `Member` | `Contact` | Komposisi (`*--`) | Komponen record `Member(String name, Contact contact)` menyimpan `Contact` dan method `email()` memanggil `contact.email()`. |
+| `RoomBooking` | `Member` | Agregasi (`o--`) | Field `private final Member member;` dipakai oleh `memberEmail()` lewat delegasi `member.email()`. |
+| `RoomBooking` | `MeetingRoom` | Agregasi (`o--`) | Field `private final MeetingRoom room;` dipakai oleh `roomCode()` (`room.code()`) dan `calculateFee()` (`room().hourlyRate()`). |
+| `BookingRepository` | `RoomBooking` | Agregasi (`o--`) | Field `private final Map<String, RoomBooking> bookings` menyimpan `RoomBooking` pada `save` dan mencarinya di `find`. |
+| `AccessPassPrinter` | `RoomBooking` | Dependensi (`..>`) | Method `print(RoomBooking booking, int fee)` membaca `booking.id()`, `booking.roomCode()`, dan `booking.checkedInAt()`. |
+| `CheckInNotifier` | `NotificationLog` | Agregasi (`o--`) | Field `private final NotificationLog log;` dipanggil di `send` melalui `log.record(...)`. |
+| `CheckInNotifier` | `RoomBooking` | Dependensi (`..>`) | Method `send(RoomBooking booking)` memanggil `booking.memberEmail()` dan `booking.id()`. |
+| `CheckInService` | `BookingRepository` | Agregasi (`o--`) | Field `private final BookingRepository bookings;` dipakai di `checkIn` melalui `bookings.find(bookingId)`. |
+| `CheckInService` | `AccessPassPrinter` | Agregasi (`o--`) | Field `private final AccessPassPrinter printer;` dipakai di `checkIn` melalui `printer.print(booking, fee)`. |
+| `CheckInService` | `CheckInNotifier` | Agregasi (`o--`) | Field `private final CheckInNotifier notifier;` dipakai di `checkIn` melalui `notifier.send(booking)`. |
+| `CheckInService` | `RoomBooking` | Dependensi (`..>`) | `checkIn` berinteraksi resmi lewat `booking.isCheckedIn()`, `isWithinSchedule(arrival)`, `calculateFee()`, dan `markCheckedIn(arrival)`. |
+| `Main` | `BookingRepository` | Dependensi (`..>`) | `main` membuat `new BookingRepository()` dan memanggil `repository.save(booking)`. |
+| `Main` | `Member` | Dependensi (`..>`) | `main` membuat `new Member("Raka", ...)` untuk diserahkan ke `RoomBooking`. |
+| `Main` | `Contact` | Dependensi (`..>`) | `main` membuat `new Contact("raka@example.com")` sebagai komponen `Member`. |
+| `Main` | `MeetingRoom` | Dependensi (`..>`) | `main` membuat `new MeetingRoom("R-2", 50_000)` untuk `RoomBooking`. |
+| `Main` | `RoomBooking` | Dependensi (`..>`) | `main` membuat `new RoomBooking("BK-101", member, room, ...)` dan menyimpannya ke repository. |
+| `Main` | `NotificationLog` | Dependensi (`..>`) | `main` membuat `new NotificationLog()` dan membaca `log.messages()`. |
+| `Main` | `CheckInService` | Dependensi (`..>`) | `main` membuat `new CheckInService(...)` dan memanggil `service.checkIn(...)` tiga kali. |
+| `Main` | `AccessPassPrinter` | Dependensi (`..>`) | `main` menginstansiasi `new AccessPassPrinter()` sebagai argumen `CheckInService`. |
+| `Main` | `CheckInNotifier` | Dependensi (`..>`) | `main` menginstansiasi `new CheckInNotifier(log)` sebagai argumen `CheckInService`. |
 
 ---
 

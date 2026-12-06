@@ -219,6 +219,11 @@ public final class LoanRequestService {
         return summary.toString();
     }
 }
+
+// Di LoanRequestController.java (memanggil laporan lewat LoanRequestService)
+void showSummary(YearMonth month) {
+    System.out.println(service.generateMonthlySummary(month));
+}
 ```
 * **Analisis Pelanggaran:** `LoanRequestService` mencampur **2 tanggung jawab berbeda**: mengelola alur pengajuan/persetujuan peminjaman **dan** menyusun laporan ringkasan bulanan.
 
@@ -272,7 +277,41 @@ public final class LoanRequestService {
     LoanRequest submitRequest(String equiepmentCode, DetailLoanRequest detail) {
         validateDetail(detail);
         Equipment equipment = findAvailableEquipment(equiepmentCode, detail.period());
+
         return saveNewRequest(equipment, detail);
+    }
+
+    private void validateDetail(DetailLoanRequest detail){
+        if (detail.student() == null || detail.student().id().isBlank()) {
+            throw new IllegalArgumentException("Peminjam wajib diisi.");
+        }
+        if (detail.purpose() == null || detail.purpose().isBlank()) {
+            throw new IllegalArgumentException("Tujuan peminjaman wajib diisi.");
+        }
+        if (detail.period().starDate().isBefore(detail.submittedOn())) {
+            throw new IllegalArgumentException("Periode peminjaman tidak valid");
+        }
+        long loanDays = detail.period().days();
+        if (loanDays > MAX_LOAN_DAYS) {
+            throw new IllegalArgumentException("Peminjaman maksimal tujuh hari.");
+        }
+    }
+
+    private Equipment findAvailableEquipment(String equipmentCode, DateRange period){
+        Equipment equipment = inventory.findEquipment(equipmentCode);
+        if (!inventory.isAvailable(equipment, period)) {
+            throw new IllegalArgumentException("Alat sudah dipesan pada periode tersebut.");
+        }
+
+        return equipment;
+    }
+
+    private LoanRequest saveNewRequest(Equipment equipment, DetailLoanRequest detail){
+        int id = repository.nextId();
+        DetailLoanRequest cleanDetail = new DetailLoanRequest(detail.student(), detail.submittedOn(), detail.period(), detail.purpose().strip());
+        LoanRequest request = new LoanRequest(id, equipment, cleanDetail);
+        repository.save(request);
+        return request;
     }
 
     LoanRequest findRequest(int requestId) {
@@ -285,6 +324,7 @@ public final class LoanRequestService {
                 || !inventory.isAvailable(request.equipment, request.detail.period())) {
             return false;
         }
+
         inventory.reserve(requestId, request.equipment, request.detail.period());
         request.markApproved(staffId);
         notifications.recordApproval(request);
@@ -651,6 +691,208 @@ void reserve(int requestId, Equipment item, DateRange period) {
 public record Student(String id, String name, String email) {}
 ```
 * **Analisis Kenapa Aman:** `id`, `name`, dan `email` sudah langsung dibungkus di dalam satu entitas `Student` dan tidak dipecah-pecah lalu diulang bersama-sama sebagai parameter terpisah di banyak *class* lain.
+
+---
+
+## UML Hasil Refactoring (`Bloaters/src`)
+
+Diagram berikut memodelkan seluruh **14 class/record/enum** hasil refactoring pada folder [`Bloaters/src`](../Bloaters/src) beserta ketergantungannya.
+
+```mermaid
+classDiagram
+    class Equipment {
+        <<record>>
+        +String code
+        +String name
+    }
+
+    class Student {
+        <<record>>
+        +String id
+        +String name
+        +String email
+    }
+
+    class DateRange {
+        <<record>>
+        +LocalDate starDate
+        +LocalDate endDate
+        +overlaps(DateRange other) boolean
+        +days() long
+    }
+
+    class DetailLoanRequest {
+        <<record>>
+        +Student student
+        +LocalDate submittedOn
+        +DateRange period
+        +String purpose
+    }
+
+    class LoanStatus {
+        <<enumeration>>
+        PENDING
+        APPROVED
+        -String label
+        +label() String
+    }
+
+    class LoanRequest {
+        ~int id
+        ~Equipment equipment
+        ~DetailLoanRequest detail
+        ~LoanStatus status
+        ~String approvedBy
+        ~LoanRequest(int id, Equipment equipment, DetailLoanRequest detail)
+        ~markApproved(String staffId) void
+        ~isPending() boolean
+    }
+
+    class Reservation {
+        <<record>>
+        +int requestId
+        +Equipment equipment
+        +DateRange period
+    }
+
+    class Inventory {
+        -List~Equipment~ equipment
+        -List~Reservation~ reservations
+        ~Inventory(List~Equipment~ equipment)
+        ~findEquipment(String code) Equipment
+        ~isAvailable(Equipment item, DateRange period) boolean
+        ~reserve(int requestId, Equipment item, DateRange period) void
+        ~reservationCount() int
+    }
+
+    class LoanRequestRepository {
+        -Map~Integer, LoanRequest~ requests
+        -int nextId
+        ~nextId() int
+        ~save(LoanRequest request) void
+        ~find(int id) LoanRequest
+        ~all() List~LoanRequest~
+    }
+
+    class NotificationService {
+        -List~String~ outbox
+        ~recordApproval(LoanRequest request) void
+        ~outbox() List~String~
+    }
+
+    class LoanSummaryReport {
+        ~generate(List~LoanRequest~ allRequest, YearMonth month) String
+        -selectRequestsForMonth(List~LoanRequest~ allRequest, YearMonth month) List~LoanRequest~
+        -countRequestsByStatus(List~LoanRequest~ requests) Map~LoanStatus, Integer~
+        -formatSummary(YearMonth month, Map~LoanStatus, Integer~ totals) String
+    }
+
+    class LoanRequestService {
+        -Inventory inventory
+        -LoanRequestRepository repository
+        -NotificationService notifications
+        -int MAX_LOAN_DAYS$
+        ~LoanRequestService(Inventory inventory, LoanRequestRepository repository, NotificationService notifications)
+        ~submitRequest(String equiepmentCode, DetailLoanRequest detail) LoanRequest
+        -validateDetail(DetailLoanRequest detail) void
+        -findAvailableEquipment(String equipmentCode, DateRange period) Equipment
+        -saveNewRequest(Equipment equipment, DetailLoanRequest detail) LoanRequest
+        ~findRequest(int requestId) LoanRequest
+        ~approveRequest(int requestId, String staffId) boolean
+    }
+
+    class LoanRequestController {
+        -LoanRequestService service
+        -LoanRequestRepository repository
+        -LoanSummaryReport summaryReport
+        ~LoanRequestController(LoanRequestService service, LoanRequestRepository repository, LoanSummaryReport summaryReport)
+        ~submit(String equipmentCode, DetailLoanRequest detail) int
+        ~approve(int requestId, String staffId) void
+        ~showSummary(YearMonth month) void
+    }
+
+    class Main {
+        +main(String[] args)$ void
+    }
+
+    DetailLoanRequest o-- Student
+    DetailLoanRequest *-- DateRange
+    LoanRequest o-- Equipment
+    LoanRequest *-- DetailLoanRequest
+    LoanRequest --> LoanStatus
+    Reservation o-- Equipment
+    Reservation *-- DateRange
+    Inventory o-- Equipment
+    Inventory *-- Reservation
+    Inventory ..> DateRange
+    LoanRequestRepository o-- LoanRequest
+    NotificationService ..> LoanRequest
+    LoanSummaryReport ..> LoanRequest
+    LoanSummaryReport ..> LoanStatus
+    LoanRequestService o-- Inventory
+    LoanRequestService o-- LoanRequestRepository
+    LoanRequestService o-- NotificationService
+    LoanRequestService ..> LoanRequest
+    LoanRequestService ..> DetailLoanRequest
+    LoanRequestService ..> Equipment
+    LoanRequestService ..> DateRange
+    LoanRequestController o-- LoanRequestService
+    LoanRequestController o-- LoanRequestRepository
+    LoanRequestController o-- LoanSummaryReport
+    LoanRequestController ..> DetailLoanRequest
+    LoanRequestController ..> LoanRequest
+    Main ..> Equipment
+    Main ..> Inventory
+    Main ..> LoanRequestRepository
+    Main ..> NotificationService
+    Main ..> LoanRequestService
+    Main ..> LoanSummaryReport
+    Main ..> LoanRequestController
+    Main ..> Student
+    Main ..> DateRange
+    Main ..> DetailLoanRequest
+```
+
+### Penjelasan Relasi Antarkelas (`Bloaters/src`)
+
+| Class | Berhubungan dengan | Jenis Relasi | Karena bagian kode |
+|---|---|---|---|
+| `DetailLoanRequest` | `Student` | Agregasi (`o--`) | Komponen record `DetailLoanRequest(Student student, ...)` membungkus objek `Student`. |
+| `DetailLoanRequest` | `DateRange` | Komposisi (`*--`) | Komponen record `DetailLoanRequest(..., DateRange period, ...)` memiliki rentang tanggal `DateRange`. |
+| `LoanRequest` | `Equipment` | Agregasi (`o--`) | Field `final Equipment equipment;` menyimpan referensi alat yang dipinjam. |
+| `LoanRequest` | `DetailLoanRequest` | Komposisi (`*--`) | Field `final DetailLoanRequest detail;` menyimpan detail pengajuan peminjaman. |
+| `LoanRequest` | `LoanStatus` | Asosiasi (`-->`) | Field `LoanStatus status = LoanStatus.PENDING;` serta `markApproved` dan `isPending()` memakai enum `LoanStatus`. |
+| `Reservation` | `Equipment` | Agregasi (`o--`) | Komponen record `Reservation(int requestId, Equipment equipment, ...)` merujuk alat yang direservasi. |
+| `Reservation` | `DateRange` | Komposisi (`*--`) | Komponen record `Reservation(..., DateRange period)` menyimpan periode reservasi. |
+| `Inventory` | `Equipment` | Agregasi (`o--`) | Field `private final List<Equipment> equipment;` menyimpan daftar alat yang tersedia. |
+| `Inventory` | `Reservation` | Komposisi (`*--`) | Field `private final List<Reservation> reservations = new ArrayList<>();` dan `reserve(...)` membuat `new Reservation(...)`. |
+| `Inventory` | `DateRange` | Dependensi (`..>`) | `isAvailable(Equipment item, DateRange period)` memanggil `reservation.period().overlaps(period)` dan `reserve(...)` meneruskan `period`. |
+| `LoanRequestRepository` | `LoanRequest` | Agregasi (`o--`) | Field `private final Map<Integer, LoanRequest> requests` menyimpan seluruh objek `LoanRequest`. |
+| `NotificationService` | `LoanRequest` | Dependensi (`..>`) | `recordApproval(LoanRequest request)` membaca `request.detail.student().email()`, `request.id`, dan `request.equipment.name()`. |
+| `LoanSummaryReport` | `LoanRequest` | Dependensi (`..>`) | `generate`, `selectRequestsForMonth`, dan `countRequestsByStatus` memproses parameter `List<LoanRequest>`. |
+| `LoanSummaryReport` | `LoanStatus` | Dependensi (`..>`) | `countRequestsByStatus` membentuk `Map<LoanStatus, Integer>` dengan kunci `LoanStatus.APPROVED`/`PENDING`, dan `formatSummary` memanggil `status.label()`. |
+| `LoanRequestService` | `Inventory` | Agregasi (`o--`) | Field `private final Inventory inventory;` dipakai pada `findAvailableEquipment(...)` dan `approveRequest(...)`. |
+| `LoanRequestService` | `LoanRequestRepository` | Agregasi (`o--`) | Field `private final LoanRequestRepository repository;` dipakai pada `saveNewRequest`, `findRequest`, dan `approveRequest`. |
+| `LoanRequestService` | `NotificationService` | Agregasi (`o--`) | Field `private final NotificationService notifications;` dipanggil di `approveRequest` melalui `notifications.recordApproval(request)`. |
+| `LoanRequestService` | `LoanRequest` | Dependensi (`..>`) | `saveNewRequest` membuat `new LoanRequest(...)`, sedangkan `findRequest` dan `approveRequest` mengembalikan/memperbarui `LoanRequest`. |
+| `LoanRequestService` | `DetailLoanRequest` | Dependensi (`..>`) | `submitRequest`, `validateDetail`, dan `saveNewRequest` menerima, memvalidasi, serta membentuk `cleanDetail`. |
+| `LoanRequestService` | `Equipment` | Dependensi (`..>`) | `findAvailableEquipment` mengembalikan `Equipment` dan meneruskannya ke `saveNewRequest(equipment, detail)`. |
+| `LoanRequestService` | `DateRange` | Dependensi (`..>`) | `findAvailableEquipment` dan `approveRequest` mengambil `detail.period()` (`DateRange`) untuk dicek/direservasi di `Inventory`. |
+| `LoanRequestController` | `LoanRequestService` | Agregasi (`o--`) | Field `private final LoanRequestService service;` dipanggil oleh `submit`, `approve`. |
+| `LoanRequestController` | `LoanRequestRepository` | Agregasi (`o--`) | Field `private final LoanRequestRepository repository;` dipanggil oleh `showSummary` melalui `repository.all()`. |
+| `LoanRequestController` | `LoanSummaryReport` | Agregasi (`o--`) | Field `private final LoanSummaryReport summaryReport;` dipanggil oleh `showSummary` melalui `summaryReport.generate(...)`. |
+| `LoanRequestController` | `DetailLoanRequest` | Dependensi (`..>`) | `submit(String equipmentCode, DetailLoanRequest detail)` meneruskan `detail` ke `service` dan membaca `detail.student().name()`. |
+| `LoanRequestController` | `LoanRequest` | Dependensi (`..>`) | `submit` dan `approve` membaca `request.id`, `request.status`, dan `request.approvedBy` dari hasil `service`. |
+| `Main` | `Equipment` | Dependensi (`..>`) | `main` membuat instance `new Equipment("CAM-01", "Kamera")` dan memanggil `camera.code()`. |
+| `Main` | `Inventory` | Dependensi (`..>`) | `main` membuat `new Inventory(List.of(camera))` dan memanggil `inventory.reservationCount()`. |
+| `Main` | `LoanRequestRepository` | Dependensi (`..>`) | `main` membuat `new LoanRequestRepository()` untuk diserahkan ke `service` dan `controller`. |
+| `Main` | `NotificationService` | Dependensi (`..>`) | `main` membuat `new NotificationService()` dan membaca `notifications.outbox()`. |
+| `Main` | `LoanRequestService` | Dependensi (`..>`) | `main` membuat `new LoanRequestService(inventory, repository, notifications)`. |
+| `Main` | `LoanSummaryReport` | Dependensi (`..>`) | `main` membuat `new LoanSummaryReport()` untuk `controller`. |
+| `Main` | `LoanRequestController` | Dependensi (`..>`) | `main` membuat `new LoanRequestController(...)` serta memanggil `submit`, `approve`, dan `showSummary`. |
+| `Main` | `Student` | Dependensi (`..>`) | `main` membuat dua objek `Student` (`nisa` dan `bayu`). |
+| `Main` | `DateRange` | Dependensi (`..>`) | `main` membuat `new DateRange(LocalDate.of(2026, 11, 26), LocalDate.of(2026, 11, 27))`. |
+| `Main` | `DetailLoanRequest` | Dependensi (`..>`) | `main` membuat `new DetailLoanRequest(...)` sebagai argumen `controller.submit(...)`. |
 
 ---
 

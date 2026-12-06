@@ -52,6 +52,9 @@ public final class RegistrationDesk {
                 + "Total penerimaan: Rp" + ledger.total();
     }
 }
+
+// Di Main.java (memanggil laporan lewat RegistrationDesk)
+System.out.println(desk.buildDailyReport(LocalDate.of(2026, 11, 23)));
 ```
 * **Analisis Pelanggaran:** `RegistrationDesk` menanggung **2 alasan perubahan berbeda**: aturan pendaftaran peserta dan format rekap laporan harian.
 
@@ -392,6 +395,154 @@ public final class DesignWorkshop extends Workshop {
 }
 ```
 * **Analisis Kenapa Aman:** Hanya ada **satu hierarki pewarisan** (`Workshop` $\rightarrow$ `CodingWorkshop`, `DesignWorkshop`), sedangkan `AdmissionPass` cukup menjadi satu *class* konkret.
+
+---
+
+## UML Hasil Refactoring (`Change_Preventers/src`)
+
+Diagram berikut memodelkan seluruh **11 class/record** hasil refactoring pada folder [`Change_Preventers/src`](../Change_Preventers/src) beserta ketergantungannya.
+
+```mermaid
+classDiagram
+    class Attendee {
+        <<record>>
+        +String name
+        +boolean campusMember
+        +int age
+    }
+
+    class Workshop {
+        <<abstract>>
+        -String title
+        -int baseFee
+        -String accessCode
+        -String room
+        ~Workshop(String title, int baseFee, String accessCode, String room)
+        ~title() String
+        ~baseFee() int
+        ~accessCode() String
+        ~room() String
+        ~issuePass(Attendee attendee) AdmissionPass
+    }
+
+    class CodingWorkshop {
+        ~CodingWorkshop()
+    }
+
+    class DesignWorkshop {
+        ~DesignWorkshop()
+    }
+
+    class DiscountMember {
+        +int CAMPUS_DISCOUNT_MEMBER$
+        +calculateFee(Workshop workshop, Attendee attendee) int
+    }
+
+    class AdmissionPass {
+        -Workshop workshop
+        -Attendee attendee
+        -DiscountMember discountMember
+        ~AdmissionPass(Workshop workshop, Attendee attendee)
+        +toString() String
+    }
+
+    class PaymentLedger {
+        -List~Integer~ payments
+        -DiscountMember discountMember
+        ~recordPayment(Workshop workshop, Attendee attendee) int
+        ~count() int
+        ~total() int
+    }
+
+    class PricePreview {
+        -DiscountMember discountMember
+        ~quote(Workshop workshop, Attendee attendee) String
+    }
+
+    class RegistrationDesk {
+        -PaymentLedger ledger
+        ~RegistrationDesk(PaymentLedger ledger)
+        ~register(Workshop workshop, Attendee attendee) AdmissionPass
+        -checkEligibility(Attendee attendee) void
+    }
+
+    class DailyReport {
+        -PaymentLedger ledger
+        ~DailyReport(PaymentLedger ledger)
+        ~buildDailyReport(LocalDate date) String
+        -formatReportHeading(LocalDate date) String
+        -formatReportTotals() String
+    }
+
+    class Main {
+        +main(String[] args)$ void
+        -process(PricePreview preview, RegistrationDesk desk, Workshop workshop, Attendee attendee)$ void
+    }
+
+    Workshop <|-- CodingWorkshop
+    Workshop <|-- DesignWorkshop
+    Workshop ..> AdmissionPass
+    Workshop ..> Attendee
+    DiscountMember ..> Workshop
+    DiscountMember ..> Attendee
+    AdmissionPass o-- Workshop
+    AdmissionPass o-- Attendee
+    AdmissionPass *-- DiscountMember
+    PaymentLedger *-- DiscountMember
+    PaymentLedger ..> Workshop
+    PaymentLedger ..> Attendee
+    PricePreview *-- DiscountMember
+    PricePreview ..> Workshop
+    PricePreview ..> Attendee
+    RegistrationDesk o-- PaymentLedger
+    RegistrationDesk ..> Workshop
+    RegistrationDesk ..> Attendee
+    RegistrationDesk ..> AdmissionPass
+    DailyReport o-- PaymentLedger
+    Main ..> PricePreview
+    Main ..> PaymentLedger
+    Main ..> RegistrationDesk
+    Main ..> DailyReport
+    Main ..> CodingWorkshop
+    Main ..> DesignWorkshop
+    Main ..> Workshop
+    Main ..> Attendee
+    Main ..> AdmissionPass
+```
+
+### Penjelasan Relasi Antarkelas (`Change_Preventers/src`)
+
+| Class | Berhubungan dengan | Jenis Relasi | Karena bagian kode |
+|---|---|---|---|
+| `CodingWorkshop` | `Workshop` | Pewarisan (`<\|--`) | Deklarasi `public final class CodingWorkshop extends Workshop` dan pemanggilan `super(...)`. |
+| `DesignWorkshop` | `Workshop` | Pewarisan (`<\|--`) | Deklarasi `public final class DesignWorkshop extends Workshop` dan pemanggilan `super(...)`. |
+| `Workshop` | `AdmissionPass` | Dependensi (`..>`) | Method `issuePass(Attendee attendee)` membuat dan mengembalikan `new AdmissionPass(this, attendee)`. |
+| `Workshop` | `Attendee` | Dependensi (`..>`) | Method `issuePass(Attendee attendee)` menerima parameter `Attendee`. |
+| `DiscountMember` | `Workshop` | Dependensi (`..>`) | Method `calculateFee(Workshop workshop, Attendee attendee)` memanggil `workshop.baseFee()`. |
+| `DiscountMember` | `Attendee` | Dependensi (`..>`) | Method `calculateFee(Workshop workshop, Attendee attendee)` memanggil `attendee.campusMember()`. |
+| `AdmissionPass` | `Workshop` | Agregasi (`o--`) | Field `private final Workshop workshop;` dipakai di `toString()` untuk mengambil `accessCode()`, `title()`, dan `room()`. |
+| `AdmissionPass` | `Attendee` | Agregasi (`o--`) | Field `private final Attendee attendee;` dipakai di `toString()` (`attendee.name()`) dan diteruskan ke `discountMember`. |
+| `AdmissionPass` | `DiscountMember` | Komposisi (`*--`) | Field `private final DiscountMember discountMember = new DiscountMember();` dipakai menghitung `displayedFee` di `toString()`. |
+| `PaymentLedger` | `DiscountMember` | Komposisi (`*--`) | Field `private final DiscountMember discountMember = new DiscountMember();` dipakai di `recordPayment(...)`. |
+| `PaymentLedger` | `Workshop` | Dependensi (`..>`) | `recordPayment(Workshop workshop, Attendee attendee)` meneruskan `workshop` ke `discountMember.calculateFee(...)`. |
+| `PaymentLedger` | `Attendee` | Dependensi (`..>`) | `recordPayment(Workshop workshop, Attendee attendee)` meneruskan `attendee` ke `discountMember.calculateFee(...)`. |
+| `PricePreview` | `DiscountMember` | Komposisi (`*--`) | Field `private final DiscountMember discountMember = new DiscountMember();` dipakai di `quote(...)`. |
+| `PricePreview` | `Workshop` | Dependensi (`..>`) | `quote(Workshop workshop, Attendee attendee)` meneruskan `workshop` ke `discountMember.calculateFee(...)`. |
+| `PricePreview` | `Attendee` | Dependensi (`..>`) | `quote(Workshop workshop, Attendee attendee)` membaca `attendee.name()` dan meneruskan `attendee` ke `discountMember`. |
+| `RegistrationDesk` | `PaymentLedger` | Agregasi (`o--`) | Field `private final PaymentLedger ledger;` dipanggil oleh `register(...)` via `ledger.recordPayment(workshop, attendee)`. |
+| `RegistrationDesk` | `Workshop` | Dependensi (`..>`) | `register(...)` meneruskan `workshop` ke `ledger` dan memanggil `workshop.issuePass(attendee)`. |
+| `RegistrationDesk` | `Attendee` | Dependensi (`..>`) | `checkEligibility(Attendee attendee)` mengecek `attendee.age()` dan `register` membaca `attendee.name()`. |
+| `RegistrationDesk` | `AdmissionPass` | Dependensi (`..>`) | `register(...)` mengembalikan objek `AdmissionPass` hasil `workshop.issuePass(attendee)`. |
+| `DailyReport` | `PaymentLedger` | Agregasi (`o--`) | Field `private final PaymentLedger ledger;` dipakai di `formatReportTotals()` (`ledger.count()` dan `ledger.total()`). |
+| `Main` | `PricePreview` | Dependensi (`..>`) | `main` membuat `new PricePreview()` dan `process` memanggil `preview.quote(...)`. |
+| `Main` | `PaymentLedger` | Dependensi (`..>`) | `main` membuat `new PaymentLedger()` untuk diserahkan ke `RegistrationDesk` dan `DailyReport`. |
+| `Main` | `RegistrationDesk` | Dependensi (`..>`) | `main` membuat `new RegistrationDesk(ledger)` dan `process` memanggil `desk.register(...)`. |
+| `Main` | `DailyReport` | Dependensi (`..>`) | `main` membuat `new DailyReport(ledger)` dan memanggil `report.buildDailyReport(...)`. |
+| `Main` | `CodingWorkshop` | Dependensi (`..>`) | `main` menginstansiasi `Workshop coding = new CodingWorkshop();`. |
+| `Main` | `DesignWorkshop` | Dependensi (`..>`) | `main` menginstansiasi `Workshop design = new DesignWorkshop();`. |
+| `Main` | `Workshop` | Dependensi (`..>`) | Method helper `process(..., Workshop workshop, ...)` bertipe parameter abstrak `Workshop`. |
+| `Main` | `Attendee` | Dependensi (`..>`) | `main` membuat 3 record `Attendee` dan `process` membaca `attendee.name()`. |
+| `Main` | `AdmissionPass` | Dependensi (`..>`) | `process` menerima `AdmissionPass pass = desk.register(workshop, attendee);` untuk dicetak. |
 
 ---
 

@@ -12,8 +12,17 @@ Ringkasan lengkap 6 faktor **Dispensables** berdasarkan materi `13 - Code Smell_
 * **Syarat Detail TIDAK MASUK (Good Comments):** *Legal comments* (hak cipta), *Why / Reasoning* (alasan keputusan bisnis), *Warning of consequences*, dan *Complex algo explanator*.
 * **Resep Refactoring Utama:** **Extract Method**, **Extract Variable**, **Rename Variable / Rename Method**, **Introduce Assertion**.
 
-### B. Contoh Kode Java yang MASUK (`Dispensables/Latihan_Dispensables_Java/src/ReportService.java`)
+### B. Contoh Kode Java yang MASUK (`Dispensables/Latihan_Dispensables_Java/src`)
 ```java
+// Di Deposit.java (belum punya method isReportable())
+public record Deposit(Member member, WasteCategory category, LocalDate date,
+                      int weightKg, boolean verified, boolean cancelled) {
+    int credit() {
+        return weightKg * category.pricePerKg();
+    }
+}
+
+// Di ReportService.java -> reportRows(ReportPeriod period)
 .filter(deposit -> {
     if (deposit.date().isBefore(period.start())
             || deposit.date().isAfter(period.end())) {
@@ -65,6 +74,17 @@ List<ReportRow> reportRows(ReportPeriod period) {
 
 ### B. Contoh Kode Java yang MASUK (`Dispensables/Latihan_Dispensables_Java/src`)
 ```java
+// Di ReportRow.java (belum punya totalCredit)
+public record ReportRow(String memberName, String categoryName, int weightKg, int credit) {
+    static ReportRow from(Deposit deposit) {
+        return new ReportRow(deposit.member().name(), deposit.category().label(),
+                deposit.weightKg(), deposit.credit());
+    }
+}
+
+// Di ReportPeriod.java (belum punya contains)
+public record ReportPeriod(LocalDate start, LocalDate end) {}
+
 // 1. Duplikasi totalCredit di CsvExporter.java & ReportService.java:
 int totalCredit = 0;
 for (ReportRow row : rows) {
@@ -109,8 +129,7 @@ String render(List<ReportRow> rows) {
 // Dipanggil di ReportService.java:
 String dashboard(ReportPeriod period, List<ReportRow> rows) {
     int totalCredit = ReportRow.totalCredit(rows);
-    return "Laporan setoran " + period.start() + " s.d. " + period.end()
-            + "\nSetoran tercatat: " + countInPeriod(period)
+    return "Laporan setoran " + period.start() + " s.d. " + period.end() + "\nSetoran tercatat: " + countInPeriod(period)
             + "\nSetoran masuk laporan: " + rows.size()
             + "\nTotal kredit: Rp" + totalCredit;
 }
@@ -331,8 +350,7 @@ String dashboard(ReportPeriod period, List<ReportRow> rows) {
 ```java
 String dashboard(ReportPeriod period, List<ReportRow> rows) {
     int totalCredit = ReportRow.totalCredit(rows);
-    return "Laporan setoran " + period.start() + " s.d. " + period.end()
-            + "\nSetoran tercatat: " + countInPeriod(period)
+    return "Laporan setoran " + period.start() + " s.d. " + period.end() + "\nSetoran tercatat: " + countInPeriod(period)
             + "\nSetoran masuk laporan: " + rows.size()
             + "\nTotal kredit: Rp" + totalCredit;
 }
@@ -410,6 +428,9 @@ public final class CsvExporter extends ExportTemplate {
         return csv.append("TOTAL,,,").append(totalCredit).toString();
     }
 }
+
+// Di Main.java (memanggil export() milik ExportTemplate)
+System.out.println(new CsvExporter().export(rows));
 ```
 * **Analisis Pelanggaran:** `ExportTemplate` menyiapkan *Template Method* dengan `validateSettings()` kosong dan `footer()` selalu `""`, padahal hanya ada satu *subclass* (`CsvExporter`).
 
@@ -454,6 +475,123 @@ public interface DeliveryType {
 // Diimplementasikan oleh RegulerTypeDelivery dan ExpressTypeDelivery
 ```
 * **Analisis Kenapa Aman:** Abstraksi `DeliveryType` di `OOA/src` bukan spekulasi masa depan karena benar-benar dipakai oleh dua implementasi nyata (`RegulerTypeDelivery` dan `ExpressTypeDelivery`).
+
+---
+
+## UML Hasil Refactoring (`Dispensables/src`)
+
+Diagram berikut memodelkan seluruh **9 class/record** hasil refactoring pada folder [`Dispensables/src`](../Dispensables/src) beserta ketergantungannya.
+
+```mermaid
+classDiagram
+    class Member {
+        <<record>>
+        +String id
+        +String name
+    }
+
+    class WasteCategory {
+        <<record>>
+        +String label
+        +int pricePerKg
+    }
+
+    class Deposit {
+        <<record>>
+        +Member member
+        +WasteCategory category
+        +LocalDate date
+        +int weightKg
+        +boolean verified
+        +boolean cancelled
+        ~credit() int
+        ~isReportable() boolean
+    }
+
+    class DepositLedger {
+        -List~Deposit~ entries
+        ~add(Deposit deposit) void
+        ~entries() List~Deposit~
+    }
+
+    class ReportPeriod {
+        <<record>>
+        +LocalDate start
+        +LocalDate end
+        ~contains(LocalDate date) boolean
+    }
+
+    class ReportRow {
+        <<record>>
+        +String memberName
+        +String categoryName
+        +int weightKg
+        +int credit
+        ~from(Deposit deposit)$ ReportRow
+        ~totalCredit(List~ReportRow~ rows)$ int
+    }
+
+    class ReportService {
+        -DepositLedger ledger
+        ~ReportService(DepositLedger ledger)
+        ~countInPeriod(ReportPeriod period) int
+        ~reportRows(ReportPeriod period) List~ReportRow~
+        ~dashboard(ReportPeriod period, List~ReportRow~ rows) String
+    }
+
+    class CsvExporter {
+        ~render(List~ReportRow~ rows) String
+        -escape(String field) String
+    }
+
+    class Main {
+        +main(String[] args)$ void
+    }
+
+    Deposit o-- Member
+    Deposit o-- WasteCategory
+    DepositLedger o-- Deposit
+    ReportRow ..> Deposit
+    ReportRow ..> Member
+    ReportRow ..> WasteCategory
+    ReportService o-- DepositLedger
+    ReportService ..> ReportPeriod
+    ReportService ..> Deposit
+    ReportService ..> ReportRow
+    CsvExporter ..> ReportRow
+    Main ..> Member
+    Main ..> WasteCategory
+    Main ..> DepositLedger
+    Main ..> Deposit
+    Main ..> ReportPeriod
+    Main ..> ReportService
+    Main ..> ReportRow
+    Main ..> CsvExporter
+```
+
+### Penjelasan Relasi Antarkelas (`Dispensables/src`)
+
+| Class | Berhubungan dengan | Jenis Relasi | Karena bagian kode |
+|---|---|---|---|
+| `Deposit` | `Member` | Agregasi (`o--`) | Komponen record `Deposit(Member member, ...)` menyimpan penyetor `Member`. |
+| `Deposit` | `WasteCategory` | Agregasi (`o--`) | Komponen record `Deposit(..., WasteCategory category, ...)` dipakai di `credit()` melalui `category.pricePerKg()`. |
+| `DepositLedger` | `Deposit` | Agregasi (`o--`) | Field `private final List<Deposit> entries = new ArrayList<>();` menyimpan daftar `Deposit` via `add(...)` dan `entries()`. |
+| `ReportRow` | `Deposit` | Dependensi (`..>`) | Method statis `from(Deposit deposit)` membaca `weightKg()` dan `credit()` untuk membentuk `ReportRow`. |
+| `ReportRow` | `Member` | Dependensi (`..>`) | Method `from(Deposit deposit)` menelusuri `deposit.member().name()`. |
+| `ReportRow` | `WasteCategory` | Dependensi (`..>`) | Method `from(Deposit deposit)` menelusuri `deposit.category().label()`. |
+| `ReportService` | `DepositLedger` | Agregasi (`o--`) | Field `private final DepositLedger ledger;` dipanggil oleh `countInPeriod` dan `reportRows` lewat `ledger.entries()`. |
+| `ReportService` | `ReportPeriod` | Dependensi (`..>`) | `countInPeriod`, `reportRows`, dan `dashboard` menerima `ReportPeriod period` untuk memanggil `period.contains(...)`, `period.start()`, dan `period.end()`. |
+| `ReportService` | `Deposit` | Dependensi (`..>`) | `countInPeriod` dan `reportRows` memproses setiap `Deposit` dari `ledger.entries()` dan memanggil `deposit.date()` serta `deposit.isReportable()`. |
+| `ReportService` | `ReportRow` | Dependensi (`..>`) | `reportRows` mengonversi stream lewat `ReportRow::from`, sedangkan `dashboard` memanggil `ReportRow.totalCredit(rows)`. |
+| `CsvExporter` | `ReportRow` | Dependensi (`..>`) | Method `render(List<ReportRow> rows)` memanggil `ReportRow.totalCredit(rows)` serta `row.memberName()`, `row.categoryName()`, `row.weightKg()`, dan `row.credit()`. |
+| `Main` | `Member` | Dependensi (`..>`) | `main` membuat `Member nisa` dan `Member bayu`. |
+| `Main` | `WasteCategory` | Dependensi (`..>`) | `main` membuat `WasteCategory plastic` dan `WasteCategory paper`. |
+| `Main` | `DepositLedger` | Dependensi (`..>`) | `main` membuat `new DepositLedger()` dan menambahkan setoran melalui `ledger.add(...)`. |
+| `Main` | `Deposit` | Dependensi (`..>`) | `main` membuat 7 record `new Deposit(...)` untuk dimasukkan ke `ledger`. |
+| `Main` | `ReportPeriod` | Dependensi (`..>`) | `main` membuat `new ReportPeriod(LocalDate.of(2026, 11, 1), LocalDate.of(2026, 11, 30))`. |
+| `Main` | `ReportService` | Dependensi (`..>`) | `main` membuat `new ReportService(ledger)` dan memanggil `reports.reportRows(period)` serta `reports.dashboard(period, rows)`. |
+| `Main` | `ReportRow` | Dependensi (`..>`) | `main` menyimpan hasil `List<ReportRow> rows = reports.reportRows(period)` untuk dicetak ke dashboard dan CSV. |
+| `Main` | `CsvExporter` | Dependensi (`..>`) | `main` menginstansiasi `new CsvExporter().render(rows)`. |
 
 ---
 

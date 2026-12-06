@@ -288,9 +288,6 @@ public final class ExpressTypeDelivery implements DeliveryType {
 // Order.java (menggunakan tipe DeliveryType, bukan String)
 public record Order(Parcel parcel, DeliveryType deliveryType, String contact, String channel) {}
 
-// Order.java (masih menggunakan String deliveryType)
-public record Order(Parcel parcel, String deliveryType, String contact, String channel) {}
-
 // RateCalculator.java
 public final class RateCalculator {
     int calculate(Order order) {
@@ -416,6 +413,174 @@ public final class DeliveryVan extends DispatchVehicle {
 }
 ```
 * **Analisis Kenapa Aman:** `fuelLiters` adalah **state permanen** milik objek van yang terus dipakai lintas pemanggilan `refuel()` dan `dispatch()`.
+
+---
+
+## UML Hasil Refactoring (`OOA/src`)
+
+Diagram berikut memodelkan seluruh **15 class/interface/record** hasil refactoring pada folder [`OOA/src`](../OOA/src) beserta ketergantungannya.
+
+```mermaid
+classDiagram
+    class Parcel {
+        <<record>>
+        +String id
+        +int weightKg
+    }
+
+    class DeliveryType {
+        <<interface>>
+        +label() String
+        +calculateFee(Parcel parcel) int
+        +estimateHours() int
+    }
+
+    class RegulerTypeDelivery {
+        +label() String
+        +calculateFee(Parcel parcel) int
+        +estimateHours() int
+    }
+
+    class ExpressTypeDelivery {
+        +label() String
+        +calculateFee(Parcel parcel) int
+        +estimateHours() int
+    }
+
+    class Order {
+        <<record>>
+        +Parcel parcel
+        +DeliveryType deliveryType
+        +String contact
+        +String channel
+    }
+
+    class Notifier {
+        <<interface>>
+        +deliver(String destination, String subject, String message) String
+    }
+
+    class EmailNotifier {
+        +deliver(String destination, String subject, String message) String
+    }
+
+    class SmsNotifier {
+        +deliver(String destination, String subject, String message) String
+    }
+
+    class DispatchVehicle {
+        <<abstract>>
+        ~dispatch(Parcel parcel)* String
+    }
+
+    class DeliveryBicycle {
+        ~dispatch(Parcel parcel) String
+    }
+
+    class DeliveryVan {
+        -int fuelLiters
+        ~refuel(int liters) void
+        ~dispatch(Parcel parcel) String
+    }
+
+    class RateCalculator {
+        ~calculate(Order order) int
+    }
+
+    class DeliveryPromise {
+        ~estimateHours(Order order) int
+    }
+
+    class DispatchService {
+        -RateCalculator rates
+        -DeliveryPromise promises
+        -Notifier email
+        -Notifier sms
+        ~DispatchService(RateCalculator rates, DeliveryPromise promises, Notifier email, Notifier sms)
+        ~process(Order order, DispatchVehicle vehicle) void
+        -notifyRecipient(Order order, String trackingMessage) String
+    }
+
+    class Main {
+        +main(String[] args)$ void
+    }
+
+    DeliveryType <|.. RegulerTypeDelivery
+    DeliveryType <|.. ExpressTypeDelivery
+    DeliveryType ..> Parcel
+    RegulerTypeDelivery ..> Parcel
+    ExpressTypeDelivery ..> Parcel
+    Order *-- Parcel
+    Order o-- DeliveryType
+    Notifier <|.. EmailNotifier
+    Notifier <|.. SmsNotifier
+    DispatchVehicle <|-- DeliveryBicycle
+    DispatchVehicle <|-- DeliveryVan
+    DispatchVehicle ..> Parcel
+    DeliveryBicycle ..> Parcel
+    DeliveryVan ..> Parcel
+    RateCalculator ..> Order
+    RateCalculator ..> DeliveryType
+    DeliveryPromise ..> Order
+    DeliveryPromise ..> DeliveryType
+    DispatchService o-- RateCalculator
+    DispatchService o-- DeliveryPromise
+    DispatchService o-- Notifier
+    DispatchService ..> Order
+    DispatchService ..> DispatchVehicle
+    DispatchService ..> DeliveryType
+    Main ..> DispatchService
+    Main ..> RateCalculator
+    Main ..> DeliveryPromise
+    Main ..> EmailNotifier
+    Main ..> SmsNotifier
+    Main ..> DeliveryBicycle
+    Main ..> DeliveryVan
+    Main ..> Order
+    Main ..> Parcel
+    Main ..> RegulerTypeDelivery
+    Main ..> ExpressTypeDelivery
+```
+
+### Penjelasan Relasi Antarkelas (`OOA/src`)
+
+| Class | Berhubungan dengan | Jenis Relasi | Karena bagian kode |
+|---|---|---|---|
+| `RegulerTypeDelivery` | `DeliveryType` | Realisasi (`<\|..`) | Deklarasi `public final class RegulerTypeDelivery implements DeliveryType`. |
+| `ExpressTypeDelivery` | `DeliveryType` | Realisasi (`<\|..`) | Deklarasi `public final class ExpressTypeDelivery implements DeliveryType`. |
+| `DeliveryType` | `Parcel` | Dependensi (`..>`) | Kontrak method `int calculateFee(Parcel parcel);` membutuhkan parameter `Parcel`. |
+| `RegulerTypeDelivery` | `Parcel` | Dependensi (`..>`) | Method `calculateFee(Parcel parcel)` membaca `parcel.weightKg()`. |
+| `ExpressTypeDelivery` | `Parcel` | Dependensi (`..>`) | Method `calculateFee(Parcel parcel)` membaca `parcel.weightKg()`. |
+| `Order` | `Parcel` | Komposisi (`*--`) | Komponen record `Order(Parcel parcel, ...)` memiliki objek `Parcel`. |
+| `Order` | `DeliveryType` | Agregasi (`o--`) | Komponen record `Order(..., DeliveryType deliveryType, ...)` menyimpan strategi pengiriman `DeliveryType`. |
+| `EmailNotifier` | `Notifier` | Realisasi (`<\|..`) | Deklarasi `public final class EmailNotifier implements Notifier`. |
+| `SmsNotifier` | `Notifier` | Realisasi (`<\|..`) | Deklarasi `public final class SmsNotifier implements Notifier`. |
+| `DeliveryBicycle` | `DispatchVehicle` | Pewarisan (`<\|--`) | Deklarasi `public final class DeliveryBicycle extends DispatchVehicle`. |
+| `DeliveryVan` | `DispatchVehicle` | Pewarisan (`<\|--`) | Deklarasi `public final class DeliveryVan extends DispatchVehicle`. |
+| `DispatchVehicle` | `Parcel` | Dependensi (`..>`) | Method abstrak `abstract String dispatch(Parcel parcel);` memakai parameter `Parcel`. |
+| `DeliveryBicycle` | `Parcel` | Dependensi (`..>`) | Method `dispatch(Parcel parcel)` membaca `parcel.id()`. |
+| `DeliveryVan` | `Parcel` | Dependensi (`..>`) | Method `dispatch(Parcel parcel)` membaca `parcel.id()`. |
+| `RateCalculator` | `Order` | Dependensi (`..>`) | Method `calculate(Order order)` membaca `order.deliveryType()` dan `order.parcel()`. |
+| `RateCalculator` | `DeliveryType` | Dependensi (`..>`) | Method `calculate(Order order)` memanggil `order.deliveryType().calculateFee(order.parcel())`. |
+| `DeliveryPromise` | `Order` | Dependensi (`..>`) | Method `estimateHours(Order order)` membaca `order.deliveryType()`. |
+| `DeliveryPromise` | `DeliveryType` | Dependensi (`..>`) | Method `estimateHours(Order order)` memanggil `order.deliveryType().estimateHours()`. |
+| `DispatchService` | `RateCalculator` | Agregasi (`o--`) | Field `private final RateCalculator rates;` dipanggil oleh `rates.calculate(order)` di `process`. |
+| `DispatchService` | `DeliveryPromise` | Agregasi (`o--`) | Field `private final DeliveryPromise promises;` dipanggil oleh `promises.estimateHours(order)` di `process`. |
+| `DispatchService` | `Notifier` | Agregasi (`o--`) | Field `private final Notifier email;` dan `private final Notifier sms;` dipakai secara polimorfik di `notifyRecipient`. |
+| `DispatchService` | `Order` | Dependensi (`..>`) | `process` dan `notifyRecipient` menerima `Order order` lalu mengakses `parcel()`, `deliveryType()`, `channel()`, dan `contact()`. |
+| `DispatchService` | `DispatchVehicle` | Dependensi (`..>`) | `process(Order order, DispatchVehicle vehicle)` memanggil `vehicle.dispatch(order.parcel())`. |
+| `DispatchService` | `DeliveryType` | Dependensi (`..>`) | `process` memanggil `order.deliveryType().label()` untuk menyusun `trackingMessage`. |
+| `Main` | `DispatchService` | Dependensi (`..>`) | `main` membuat `new DispatchService(...)` dan memanggil `service.process(...)`. |
+| `Main` | `RateCalculator` | Dependensi (`..>`) | `main` menginstansiasi `new RateCalculator()`. |
+| `Main` | `DeliveryPromise` | Dependensi (`..>`) | `main` menginstansiasi `new DeliveryPromise()`. |
+| `Main` | `EmailNotifier` | Dependensi (`..>`) | `main` menginstansiasi `new EmailNotifier()`. |
+| `Main` | `SmsNotifier` | Dependensi (`..>`) | `main` menginstansiasi `new SmsNotifier()`. |
+| `Main` | `DeliveryBicycle` | Dependensi (`..>`) | `main` menginstansiasi `DispatchVehicle bicycle = new DeliveryBicycle()`. |
+| `Main` | `DeliveryVan` | Dependensi (`..>`) | `main` menginstansiasi `new DeliveryVan()` dan memanggil `van.refuel(2)`. |
+| `Main` | `Order` | Dependensi (`..>`) | `main` membuat dua record `Order` (`regular` dan `express`). |
+| `Main` | `Parcel` | Dependensi (`..>`) | `main` membuat `new Parcel("PK-101", 2)` dan `new Parcel("PK-102", 3)`. |
+| `Main` | `RegulerTypeDelivery` | Dependensi (`..>`) | `main` menginstansiasi `new RegulerTypeDelivery()` untuk order `regular`. |
+| `Main` | `ExpressTypeDelivery` | Dependensi (`..>`) | `main` menginstansiasi `new ExpressTypeDelivery()` untuk order `express`. |
 
 ---
 
