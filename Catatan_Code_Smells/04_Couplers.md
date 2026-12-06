@@ -1,0 +1,255 @@
+# Code Smell: Couplers
+
+Ringkasan lengkap 4 faktor **Couplers** berdasarkan materi `12 - Code Smell_ Couplers.pdf`, beserta studi kasus nyata dari [`Couplers/Latihan_Couplers_Java/src`](../Couplers/Latihan_Couplers_Java/src) (sebelum *refactoring*) dan [`Couplers/src`](../Couplers/src) (sesudah *refactoring*).
+
+---
+
+## 1. Feature Envy
+
+### A. Penjelasan Detail & Syarat-Syarat Detail
+* **Definisi:** Terjadi ketika sebuah *method* di suatu *class* **lebih banyak mengakses data milik *class* lain** daripada menggunakan atribut *class*-nya sendiri.
+* **Syarat Detail MASUK:** Sebuah *method* berulang kali memanggil *getter* milik *class* lain untuk melakukan kalkulasi atau validasi yang sebenarnya urusan *class* pemilik data tersebut.
+* **Syarat Detail TIDAK MASUK:** *Method* memanggil *method* layanan milik *class* lain sebagai koordinasi alur kerja dengan memakai atribut *class*-nya sendiri tanpa menghitung ulang data internal *class* lain.
+* **Resep Refactoring Utama:** **Move Method** (atau **Extract Method + Move Method**).
+
+### B. Contoh Kode Java yang MASUK (`Couplers/Latihan_Couplers_Java/src/CheckInService.java`)
+```java
+if (arrival.isBefore(booking.startsAt()) || !arrival.isBefore(booking.endsAt())) {
+    System.out.println(bookingId + " di luar jadwal.");
+    return false;
+}
+
+...
+
+private int calculateFee(RoomBooking booking) {
+    long minutes = ChronoUnit.MINUTES.between(booking.startsAt(), booking.endsAt());
+    long billedHours = (minutes + 59) / 60;
+    return Math.toIntExact(billedHours * booking.room().hourlyRate());
+}
+```
+* **Analisis Pelanggaran:** `calculateFee(RoomBooking)` dan pengecekan jadwal di `CheckInService` sama sekali tidak memakai field `CheckInService`, melainkan terus-menerus mengambil data milik `RoomBooking`.
+
+### C. Kode Pembenarannya (`Couplers/src`)
+```java
+// Di RoomBooking.java (Move Method ke pemilik data)
+boolean isWithinSchedule(LocalTime arrival) {
+    return !arrival.isBefore(startsAt) && arrival.isBefore(endsAt);
+}
+
+int calculateFee() {
+    long minutes = ChronoUnit.MINUTES.between(startsAt, endsAt);
+    long billedHours = (minutes + 59) / 60;
+    return Math.toIntExact(billedHours * room().hourlyRate());
+}
+
+// Di CheckInService.java
+if (!booking.isWithinSchedule(arrival)) {
+    System.out.println(bookingId + " di luar jadwal.");
+    return false;
+}
+
+int fee = booking.calculateFee();
+```
+* **Penjelasan Perubahan:** `isWithinSchedule` dan `calculateFee` dipindahkan ke `RoomBooking.java` melalui **Move Method**, sehingga `CheckInService.java` cukup memanggil method milik `booking`.
+
+### D. Contoh Kode Java yang TIDAK MASUK (`Couplers/src/CheckInService.java`)
+```java
+boolean checkIn(String bookingId, LocalTime arrival) {
+    RoomBooking booking = bookings.find(bookingId);
+    if (booking.isCheckedIn()) {
+        System.out.println(bookingId + " sudah check-in.");
+        return false;
+    }
+    if (!booking.isWithinSchedule(arrival)) {
+        System.out.println(bookingId + " di luar jadwal.");
+        return false;
+    }
+
+    int fee = booking.calculateFee();
+    booking.markCheckedIn(arrival);
+    printer.print(booking, fee);
+    notifier.send(booking);
+    return true;
+}
+```
+* **Analisis Kenapa Aman:** `checkIn` bekerja menggunakan atribut miliknya sendiri (`bookings`, `printer`, `notifier`) untuk mengoordinasikan alur check-in tanpa menghitung ulang data internal `RoomBooking`.
+
+---
+
+## 2. Inappropriate Intimacy
+
+### A. Penjelasan Detail & Syarat-Syarat Detail
+* **Definisi:** Terjadi ketika **satu *class* mengakses atau mengubah langsung *field* internal milik *class* lain**, sehingga melanggar **Encapsulation** dan **Information Hiding**.
+* **Syarat Detail MASUK:** *Class* luar membaca atau mengubah langsung atribut non-`private` milik *class* lain.
+* **Syarat Detail TIDAK MASUK:** Seluruh *field* dijaga `private` dan interaksi dilakukan melalui *method* resmi milik *class* tersebut.
+* **Resep Refactoring Utama:** **Encapsulate Field** (`private`) + **Move Method** / **Hide Delegate**.
+
+### B. Contoh Kode Java yang MASUK (`Couplers/Latihan_Couplers_Java/src`)
+```java
+// Di RoomBooking.java (tidak private)
+boolean checkedIn;
+LocalTime checkedInAt;
+
+// Di CheckInService.java (membaca & mengubah field internal langsung)
+if (booking.checkedIn) { ... }
+booking.checkedInAt = arrival;
+booking.checkedIn = true;
+
+// Di AccessPassPrinter.java (membaca field internal langsung)
+System.out.printf("Akses %s | ruang %s | masuk %s | Rp%d%n",
+        booking.id(), booking.room().code(), booking.checkedInAt, fee);
+```
+* **Analisis Pelanggaran:** `CheckInService` dan `AccessPassPrinter` menerobos batas enkapsulasi `RoomBooking` dengan membaca dan memodifikasi langsung field `checkedIn` dan `checkedInAt`.
+
+### C. Kode Pembenarannya (`Couplers/src`)
+```java
+// Di RoomBooking.java
+private boolean checkedIn;
+private LocalTime checkedInAt;
+
+boolean isCheckedIn() { return checkedIn; }
+LocalTime checkedInAt() { return checkedInAt; }
+void markCheckedIn(LocalTime arrival) {
+    this.checkedInAt = arrival;
+    this.checkedIn = true;
+}
+
+// Di CheckInService.java
+if (booking.isCheckedIn()) { ... }
+booking.markCheckedIn(arrival);
+
+// Di AccessPassPrinter.java
+System.out.printf("Akses %s | ruang %s | masuk %s | Rp%d%n",
+        booking.id(), booking.roomCode(), booking.checkedInAt(), fee);
+```
+* **Penjelasan Perubahan:** Field `checkedIn` dan `checkedInAt` dijadikan `private`, lalu dibungkus dengan method `isCheckedIn()`, `checkedInAt()`, dan `markCheckedIn(...)`.
+
+### D. Contoh Kode Java yang TIDAK MASUK (`Couplers/src/NotificationLog.java`)
+```java
+public final class NotificationLog {
+    private final List<String> messages = new ArrayList<>();
+
+    void record(String message) { messages.add(message); }
+    List<String> messages() { return List.copyOf(messages); }
+}
+```
+* **Analisis Kenapa Aman:** Field `messages` dijaga `private final` dan `messages()` mengembalikan `List.copyOf(messages)`, sehingga tidak ada *class* luar yang bisa mengutak-atik isi internalnya.
+
+---
+
+## 3. Message Chain
+
+### A. Penjelasan Detail & Syarat-Syarat Detail
+* **Definisi:** Rangkaian pemanggilan berantai seperti `a.getB().getC().getD()` yang melanggar **Law of Demeter**.
+* **Batasan di Slide:** Maksimal jumlah rantai (*chain*) yang diperbolehkan adalah **2**; jika melewati 2 tingkat (3 rantai atau lebih), maka masuk *Message Chain*.
+* **Resep Refactoring Utama:** **Hide Delegate** (atau **Extract Method + Move Method**).
+
+### B. Contoh Kode Java yang MASUK (`Couplers/Latihan_Couplers_Java/src/CheckInNotifier.java`)
+```java
+void send(RoomBooking booking) {
+    String recipient = booking.member().contact().email();
+    log.record("Email ke " + recipient + " | Check-in " + booking.id());
+}
+```
+* **Analisis Pelanggaran:** `CheckInNotifier` melakukan navigasi berantai **3 tingkat** (`booking` $\rightarrow$ `member()` $\rightarrow$ `contact()` $\rightarrow$ `email()`), melebihi batas maksimal 2 rantai.
+
+### C. Kode Pembenarannya (`Couplers/src`)
+```java
+// Di Member.java
+public record Member(String name, Contact contact) {
+    String email() {
+        return contact.email();
+    }
+}
+
+// Di RoomBooking.java
+String memberEmail() {
+    return member.email();
+}
+
+String roomCode() {
+    return room.code();
+}
+
+// Di CheckInNotifier.java
+void send(RoomBooking booking) {
+    String recipient = booking.memberEmail();
+    log.record("Email ke " + recipient + " | Check-in " + booking.id());
+}
+```
+* **Penjelasan Perubahan:** Menggunakan **Hide Delegate**, `Member` dan `RoomBooking` menyediakan method delegasi `email()`, `memberEmail()`, dan `roomCode()`, sehingga `CheckInNotifier` cukup memanggil `booking.memberEmail()`.
+
+### D. Contoh Kode Java yang TIDAK MASUK (`Couplers/src/RoomBooking.java`)
+```java
+int calculateFee() {
+    long minutes = ChronoUnit.MINUTES.between(startsAt, endsAt);
+    long billedHours = (minutes + 59) / 60;
+    return Math.toIntExact(billedHours * room().hourlyRate());
+}
+```
+* **Analisis Kenapa Aman:** Pemanggilan `room().hourlyRate()` hanya terdiri dari **1–2 tingkat** langsung ke objek komponen miliknya sendiri (`room`), memenuhi batas maksimal 2 *chain* pada slide.
+
+---
+
+## 4. Middle Man
+
+### A. Penjelasan Detail & Syarat-Syarat Detail
+* **Definisi:** Terjadi ketika sebuah *class* hampir seluruh *method*-nya tidak memiliki logika bisnis sendiri, melainkan **hanya meneruskan panggilan ke *class* lain**.
+* **Syarat Detail MASUK:** Mayoritas ($> 50\%$) *method* pada sebuah *class* hanya berisi satu baris delegasi langsung ke objek lain tanpa validasi atau aturan tambahan.
+* **Syarat Detail TIDAK MASUK:** *Class* koordinator atau *proxy* yang menggabungkan beberapa sub-proses dan memiliki logika/validasi bisnisnya sendiri.
+* **Resep Refactoring Utama:** **Remove Middle Man** (atau **Inline Method** / **Replace Delegation with Inheritance**).
+
+### B. Contoh Kode Java yang MASUK (`Couplers/Latihan_Couplers_Java/src/BookingLookup.java`)
+```java
+public final class BookingLookup {
+    private final BookingRepository repository;
+
+    BookingLookup(BookingRepository repository) {
+        this.repository = repository;
+    }
+
+    RoomBooking find(String bookingId) {
+        return repository.find(bookingId);
+    }
+}
+```
+* **Analisis Pelanggaran:** 100% isi `BookingLookup` hanyalah satu method `find(bookingId)` yang meneruskan panggilan langsung ke `BookingRepository` tanpa nilai tambah apa pun.
+
+### C. Kode Pembenarannya (`Couplers/src`)
+```java
+// BookingLookup.java dihapus, lalu CheckInService langsung memakai BookingRepository:
+public final class CheckInService {
+    private final BookingRepository bookings;
+    private final AccessPassPrinter printer;
+    private final CheckInNotifier notifier;
+
+    CheckInService(BookingRepository bookings, AccessPassPrinter printer,
+                   CheckInNotifier notifier) {
+        this.bookings = bookings;
+        this.printer = printer;
+        this.notifier = notifier;
+    }
+    ...
+}
+
+// Di Main.java
+CheckInService service = new CheckInService(repository,
+        new AccessPassPrinter(), new CheckInNotifier(log));
+```
+* **Penjelasan Perubahan:** Melalui **Remove Middle Man**, `BookingLookup.java` dihapus dan `CheckInService` serta `Main` langsung terhubung ke `BookingRepository`.
+
+### D. Contoh Kode Java yang TIDAK MASUK (`Couplers/src/CheckInService.java`)
+```java
+boolean checkIn(String bookingId, LocalTime arrival) {
+    RoomBooking booking = bookings.find(bookingId);
+    if (booking.isCheckedIn()) { ... return false; }
+    if (!booking.isWithinSchedule(arrival)) { ... return false; }
+
+    int fee = booking.calculateFee();
+    booking.markCheckedIn(arrival);
+    printer.print(booking, fee);
+    notifier.send(booking);
+    return true;
+}
+```
+* **Analisis Kenapa Aman:** Meskipun `CheckInService` mendelegasikan pencarian, pencetakan, dan notifikasi ke `bookings`, `printer`, dan `notifier`, ia **bukan Middle Man** karena mengatur alur bisnis lengkap.

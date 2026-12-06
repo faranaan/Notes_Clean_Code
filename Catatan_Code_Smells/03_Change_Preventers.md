@@ -1,0 +1,255 @@
+# Code Smell: Change Preventers
+
+Ringkasan lengkap 3 faktor **Change Preventers** berdasarkan materi `11 - Code Smell - Change Preventers.pdf`, beserta studi kasus nyata dari [`Change_Preventers/Latihan_Change_Preventers_Java/src`](../Change_Preventers/Latihan_Change_Preventers_Java/src) (sebelum *refactoring*) dan [`Change_Preventers/src`](../Change_Preventers/src) (sesudah *refactoring*).
+
+---
+
+## 1. Divergent Change
+
+### A. Penjelasan Detail & Syarat-Syarat Detail
+* **Definisi:** Terjadi ketika **satu *class* harus sering dimodifikasi untuk berbagai alasan yang tidak saling berkaitan**.
+* **Perbedaan Kunci dengan Shotgun Surgery:** *Divergent Change* adalah **1 *class* $\rightarrow$ banyak alasan perubahan**, sedangkan *Shotgun Surgery* adalah **1 perubahan kecil $\rightarrow$ banyak *class* ikut diubah**.
+* **Syarat Detail MASUK:** Satu *class* menangani dua atau lebih tanggung jawab berbeda (melanggar *SRP*) sehingga perubahan di domain berbeda selalu memaksa mengedit *class* yang sama.
+* **Syarat Detail TIDAK MASUK:** *Class* hanya berubah apabila **satu tanggung jawab spesifik** miliknya mengalami pembaruan aturan.
+* **Resep Refactoring Utama:** **Extract Class** (atau **Extract Superclass / Subclass**).
+
+### B. Contoh Kode Java yang MASUK (`Change_Preventers/Latihan_Change_Preventers_Java/src/RegistrationDesk.java`)
+```java
+public final class RegistrationDesk {
+    private final PaymentLedger ledger;
+
+    RegistrationDesk(PaymentLedger ledger) {
+        this.ledger = ledger;
+    }
+
+    // Alasan ubah 1: Alur pendaftaran & validasi kelayakan peserta
+    AdmissionPass register(Workshop workshop, Attendee attendee) {
+        checkEligibility(attendee);
+        int chargedFee = ledger.recordPayment(workshop, attendee);
+        System.out.println("Pembayaran " + attendee.name() + " | Rp" + chargedFee);
+        return workshop.issuePass(attendee);
+    }
+
+    private void checkEligibility(Attendee attendee) {
+        if (attendee.age() < 16) {
+            throw new IllegalArgumentException("Usia minimal 16 tahun.");
+        }
+    }
+
+    // Alasan ubah 2: Penyusunan & pemformatan rekap laporan harian
+    String buildDailyReport(LocalDate date) {
+        String heading = formatReportHeading(date);
+        return heading + "\n" + formatReportTotals();
+    }
+
+    private String formatReportHeading(LocalDate date) { ... }
+    private String formatReportTotals() { ... }
+}
+```
+* **Analisis Pelanggaran:** `RegistrationDesk` menanggung **2 alasan perubahan berbeda**: aturan pendaftaran peserta dan format rekap laporan harian.
+
+### C. Kode Pembenarannya (`Change_Preventers/src`)
+```java
+// DailyReport.java (Extract Class untuk tanggung jawab laporan)
+public class DailyReport {
+    private final PaymentLedger ledger;
+
+    DailyReport(PaymentLedger ledger){
+        this.ledger = ledger;
+    }
+
+    String buildDailyReport(LocalDate date) {
+        String heading = formatReportHeading(date);
+        return heading + "\n" + formatReportTotals();
+    }
+
+    private String formatReportHeading(LocalDate date) {
+        String label = date.format(DateTimeFormatter.ofPattern("dd/MM/uuuu"));
+        return "Rekap harian " + label;
+    }
+
+    private String formatReportTotals() {
+        return "Jumlah pembayaran: " + ledger.count() + "\n"
+                + "Total penerimaan: Rp" + ledger.total();
+    }
+}
+
+// RegistrationDesk.java (kini hanya fokus pada registrasi)
+public final class RegistrationDesk {
+    private final PaymentLedger ledger;
+
+    RegistrationDesk(PaymentLedger ledger) { this.ledger = ledger; }
+
+    AdmissionPass register(Workshop workshop, Attendee attendee) {
+        checkEligibility(attendee);
+        int chargedFee = ledger.recordPayment(workshop, attendee);
+        System.out.println("Pembayaran " + attendee.name() + " | Rp" + chargedFee);
+        return workshop.issuePass(attendee);
+    }
+
+    private void checkEligibility(Attendee attendee) {
+        if (attendee.age() < 16) {
+            throw new IllegalArgumentException("Usia minimal 16 tahun.");
+        }
+    }
+}
+```
+* **Penjelasan Perubahan:** Melalui **Extract Class**, seluruh logika laporan harian dipindahkan ke `DailyReport.java`, sehingga `RegistrationDesk.java` hanya punya satu alasan untuk berubah.
+
+### D. Contoh Kode Java yang TIDAK MASUK (`Change_Preventers/src/DailyReport.java`)
+```java
+public class DailyReport {
+    private final PaymentLedger ledger;
+
+    DailyReport(PaymentLedger ledger){ this.ledger = ledger; }
+    String buildDailyReport(LocalDate date) { ... }
+    private String formatReportHeading(LocalDate date) { ... }
+    private String formatReportTotals() { ... }
+}
+```
+* **Analisis Kenapa Aman:** `DailyReport` hanya memiliki **satu tanggung jawab tunggal** (laporan harian) dan tidak ikut berubah saat aturan registrasi atau diskon berubah.
+
+---
+
+## 2. Shotgun Surgery
+
+### A. Penjelasan Detail & Syarat-Syarat Detail
+* **Definisi:** Terjadi ketika **satu perubahan kecil pada satu aturan bisnis memaksa kita memodifikasi banyak *class* atau file berbeda secara bersamaan** karena rumus atau konstanta yang sama tersebar di berbagai tempat.
+* **Syarat Detail MASUK:** Satu aturan perhitungan atau konstanta bisnis ditulis ulang di beberapa *class* berbeda.
+* **Syarat Detail TIDAK MASUK:** Aturan tersebut **dipusatkan di satu *class* tunggal**, lalu *class* lain mendelegasikan perhitungannya ke *class* pusat tersebut.
+* **Resep Refactoring Utama:** **Move Method** dan **Move Field** (serta **Inline Class** bila *class* asal menjadi kosong).
+
+### B. Contoh Kode Java yang MASUK (`Change_Preventers/Latihan_Change_Preventers_Java/src`)
+```java
+// 1. Di PricePreview.java
+int discount = attendee.campusMember() ? 10_000 : 0;
+return "Estimasi " + attendee.name() + " | Rp" + (workshop.baseFee() - discount);
+
+// 2. Di PaymentLedger.java
+int discount = attendee.campusMember() ? 10_000 : 0;
+int chargedFee = workshop.baseFee() - discount;
+
+// 3. Di AdmissionPass.java
+int discount = attendee.campusMember() ? 10_000 : 0;
+int displayedFee = workshop.baseFee() - discount;
+```
+* **Analisis Pelanggaran:** Rumus dan nominal diskon member kampus (`10_000`) tersebar di **3 file berbeda**. Jika diskon berubah, ketiga file harus diubah bersamaan.
+
+### C. Kode Pembenarannya (`Change_Preventers/src/DiscountMember.java`)
+```java
+public class DiscountMember {
+    public static final int CAMPUS_DISCOUNT_MEMBER = 10000;
+
+    public int calculateFee(Workshop workshop, Attendee attendee) {
+        int discount = attendee.campusMember() ? CAMPUS_DISCOUNT_MEMBER : 0;
+        return workshop.baseFee() - discount;
+    }
+}
+
+// Dipanggil dari PricePreview.java, PaymentLedger.java, dan AdmissionPass.java:
+int fee = discountMember.calculateFee(workshop, attendee);
+```
+* **Penjelasan Perubahan:** Melalui **Move Method** dan **Move Field**, konstanta `CAMPUS_DISCOUNT_MEMBER` serta rumus `calculateFee` dipusatkan di `DiscountMember.java`.
+
+### D. Contoh Kode Java yang TIDAK MASUK (`Change_Preventers/src/PricePreview.java`)
+```java
+public final class PricePreview {
+    private final DiscountMember discountMember = new DiscountMember();
+
+    String quote(Workshop workshop, Attendee attendee) {
+        int fee = discountMember.calculateFee(workshop, attendee);
+        return "Estimasi " + attendee.name() + " | Rp" + fee;
+    }
+}
+```
+* **Analisis Kenapa Aman:** `PricePreview` dan `PaymentLedger` **mendelegasikan ke satu sumber tunggal (`DiscountMember`)** tanpa menduplikasi rumus diskon.
+
+---
+
+## 3. Parallel Inheritance Hierarchies
+
+### A. Penjelasan Detail & Syarat-Syarat Detail
+* **Definisi:** Terjadi ketika **penambahan satu *subclass* baru pada satu hierarki pewarisan memaksa kita membuat *subclass* pasangan baru pada hierarki pewarisan lain** secara sejajar.
+* **Syarat Detail MASUK:** Dua pohon pewarisan (`extends`) tumbuh paralel dengan *subclass* berpasangan satu-lawan-satu.
+* **Syarat Detail TIDAK MASUK:** Hanya ada **satu hierarki pewarisan utama**, sedangkan *class* pendukung lainnya dihubungkan lewat komposisi/referensi.
+* **Resep Refactoring Utama:** Hubungkan kedua hierarki lewat komposisi, pindahkan *field/method* dari hierarki duplikat ke *class* utama (**Move Method & Move Field**), lalu hapus *subclass-subclass* paralelnya.
+
+### B. Contoh Kode Java yang MASUK (`Change_Preventers/Latihan_Change_Preventers_Java/src`)
+```java
+// Hierarki 1: Workshop
+public abstract class Workshop {
+    ...
+    abstract AdmissionPass issuePass(Attendee attendee);
+}
+public final class CodingWorkshop extends Workshop {
+    CodingWorkshop() { super("Coding Dasar", 100_000); }
+    @Override AdmissionPass issuePass(Attendee attendee) { return new CodingPass(this, attendee); }
+}
+public final class DesignWorkshop extends Workshop {
+    DesignWorkshop() { super("Desain Poster", 80_000); }
+    @Override AdmissionPass issuePass(Attendee attendee) { return new DesignPass(this, attendee); }
+}
+
+// Hierarki 2 (Paralel): AdmissionPass
+public abstract class AdmissionPass {
+    abstract String accessCode();
+    abstract String room();
+    ...
+}
+public final class CodingPass extends AdmissionPass {
+    @Override String accessCode() { return "COD"; }
+    @Override String room() { return "Lab A"; }
+}
+public final class DesignPass extends AdmissionPass { ... }
+```
+* **Analisis Pelanggaran:** Menambah workshop baru memaksa membuat *subclass* `Pass` pasangannya hanya untuk mengembalikan `accessCode()` dan `room()`.
+
+### C. Kode Pembenarannya (`Change_Preventers/src`)
+```java
+// Workshop.java (menampung accessCode dan room secara langsung)
+public abstract class Workshop {
+    private final String title;
+    private final int baseFee;
+    private final String accessCode;
+    private final String room;
+
+    Workshop(String title, int baseFee, String accessCode, String room) { ... }
+    String accessCode() { return accessCode; }
+    String room() { return room; }
+
+    AdmissionPass issuePass(Attendee attendee) {
+        return new AdmissionPass(this, attendee);
+    }
+}
+
+// AdmissionPass.java (menjadi 1 class konkret, CodingPass & DesignPass dihapus)
+public final class AdmissionPass {
+    private final Workshop workshop;
+    private final Attendee attendee;
+    private final DiscountMember discountMember = new DiscountMember();
+    ...
+    @Override
+    public String toString() {
+        int displayedFee = discountMember.calculateFee(workshop, attendee);
+        return "Tiket " + workshop.accessCode() + " | " + workshop.title() + " | "
+                + attendee.name() + " | ruang " + workshop.room() + " | Rp" + displayedFee;
+    }
+}
+```
+* **Penjelasan Perubahan:** `accessCode` dan `room` dipindahkan ke `Workshop.java`, `AdmissionPass.java` menjadi satu *class* konkret tunggal, dan `CodingPass.java` serta `DesignPass.java` dihapus.
+
+### D. Contoh Kode Java yang TIDAK MASUK (`Change_Preventers/src`)
+```java
+public final class CodingWorkshop extends Workshop {
+    CodingWorkshop() {
+        super("Coding Dasar", 100_000, "COD", "Lab A");
+    }
+}
+
+public final class DesignWorkshop extends Workshop {
+    DesignWorkshop() {
+        super("Desain Poster", 80_000, "DSN", "Studio B");
+    }
+}
+```
+* **Analisis Kenapa Aman:** Hanya ada **satu hierarki pewarisan** (`Workshop` $\rightarrow$ `CodingWorkshop`, `DesignWorkshop`), sedangkan `AdmissionPass` cukup menjadi satu *class* konkret.

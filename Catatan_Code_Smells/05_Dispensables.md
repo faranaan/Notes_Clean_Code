@@ -1,0 +1,316 @@
+# Code Smell: Dispensables
+
+Ringkasan lengkap 6 faktor **Dispensables** berdasarkan materi `13 - Code Smell_ Dispensables.pdf`, beserta studi kasus nyata dari [`Dispensables/Latihan_Dispensables_Java/src`](../Dispensables/Latihan_Dispensables_Java/src) (sebelum *refactoring*) dan [`Dispensables/src`](../Dispensables/src) (sesudah *refactoring*).
+
+---
+
+## 1. Comments
+
+### A. Penjelasan Detail & Syarat-Syarat Detail
+* **Definisi:** Terjadi ketika komentar ditulis untuk menjelaskan baris kode atau ekspresi yang berbelit, padahal kode tersebut seharusnya diekstrak atau disederhanakan agar dapat menjelaskan dirinya sendiri (*self-documenting code*).
+* **Syarat Detail MASUK (Bad Comments):** Komentar penjelas yang menutupi penamaan yang tidak bermakna atau ekspresi logika rumit (misalnya negasi ganda `!(!...)`), *commented-out code*, *closing brace comments*, *scary noise*, atau *journal comments*.
+* **Syarat Detail TIDAK MASUK (Good Comments):** *Legal comments* (hak cipta), *Why / Reasoning* (alasan keputusan bisnis), *Warning of consequences*, dan *Complex algo explanator*.
+* **Resep Refactoring Utama:** **Extract Method**, **Extract Variable**, **Rename Variable / Rename Method**, **Introduce Assertion**.
+
+### B. Contoh Kode Java yang MASUK (`Dispensables/Latihan_Dispensables_Java/src/ReportService.java`)
+```java
+.filter(deposit -> {
+    if (deposit.date().isBefore(period.start())
+            || deposit.date().isAfter(period.end())) {
+        return false;
+    }
+    // Masukkan hanya setoran terverifikasi, tidak dibatalkan, dan bernilai positif.
+    return !(!deposit.verified() || deposit.cancelled()
+            || deposit.weightKg() <= 0 || deposit.credit() <= 0);
+})
+```
+* **Analisis Pelanggaran:** Komentar ditulis untuk menerjemahkan ekspresi negasi ganda `!(!deposit.verified() || ...)` yang sulit dibaca sekilas.
+
+### C. Kode Pembenarannya (`Dispensables/src`)
+```java
+// Di Deposit.java (Extract Method dengan nama dari maksud komentarnya)
+boolean isReportable() {
+    return verified && !cancelled && weightKg > 0 && credit() > 0;
+}
+
+// Di ReportService.java
+List<ReportRow> reportRows(ReportPeriod period) {
+    return ledger.entries().stream()
+            .filter(deposit -> period.contains(deposit.date()) && deposit.isReportable())
+            .map(ReportRow::from)
+            .toList();
+}
+```
+* **Penjelasan Perubahan:** Melalui **Extract Method**, ekspresi logika tersebut dipindahkan ke `isReportable()` di `Deposit.java` dengan logika positif yang jelas, sehingga `ReportService.java` cukup memanggil `deposit.isReportable()` tanpa komentar.
+
+### D. Contoh Kode Java yang TIDAK MASUK (Aman)
+```java
+/*
+ * Copyright (c) 2026 Bank Sampah Nusantara. All rights reserved.
+ */
+// Alasan bisnis: setoran yang dibatalkan tetap dicatat di ledger untuk jejak audit,
+// tetapi tidak dihitung dalam rekap kredit laporan bulanan.
+```
+* **Analisis Kenapa Aman:** Komentar menjelaskan **hak cipta (*Legal Comment*)** atau **alasan bisnis (*Why / Reasoning*)**, bukan menambal ekspresi kode yang berbelit.
+
+---
+
+## 2. Duplicate Code
+
+### A. Penjelasan Detail & Syarat-Syarat Detail
+* **Definisi:** Munculnya dua atau lebih potongan kode yang identik atau hampir sama di beberapa tempat.
+* **Syarat Detail MASUK:** Blok logika yang sama persis muncul di dua *class* berbeda atau di dua *method* dalam *class* yang sama.
+* **Syarat Detail TIDAK MASUK:** Sudah diekstrak ke satu *method* / *helper* tunggal, atau dua kode kebetulan mirip secara sintaks pendek tetapi mewakili aturan domain yang independen.
+* **Resep Refactoring Utama:** **Extract Method**, **Move Method**, **Pull Up Field / Form Template Method**, **Extract Superclass / Class**.
+
+### B. Contoh Kode Java yang MASUK (`Dispensables/Latihan_Dispensables_Java/src`)
+```java
+// 1. Duplikasi totalCredit di CsvExporter.java & ReportService.java:
+int totalCredit = 0;
+for (ReportRow row : rows) {
+    totalCredit += row.credit();
+}
+
+// 2. Duplikasi pengecekan rentang tanggal di ReportService.java:
+// Di countInPeriod(...)
+if (deposit.date().compareTo(period.start()) >= 0
+        && deposit.date().compareTo(period.end()) <= 0) { count++; }
+
+// Di reportRows(...)
+if (deposit.date().isBefore(period.start())
+        || deposit.date().isAfter(period.end())) { return false; }
+```
+* **Analisis Pelanggaran:** Loop penjumlahan `totalCredit` diulang di `CsvExporter.render(...)` dan `ReportService.dashboard(...)`; pengecekan rentang tanggal juga diulang di dua method `ReportService`.
+
+### C. Kode Pembenarannya (`Dispensables/src`)
+```java
+// 1. Di ReportRow.java (Extract Method untuk totalCredit)
+static int totalCredit(List<ReportRow> rows) {
+    int total = 0;
+    for (ReportRow row : rows) {
+        total += row.credit();
+    }
+    return total;
+}
+
+// Dipanggil di CsvExporter.java & ReportService.java:
+int totalCredit = ReportRow.totalCredit(rows);
+
+// 2. Di ReportPeriod.java (Move Method untuk pengecekan rentang tanggal)
+boolean contains(LocalDate date) {
+    return !date.isBefore(start) && !date.isAfter(end);
+}
+```
+* **Penjelasan Perubahan:** Loop `totalCredit` disatukan ke `ReportRow.totalCredit(rows)`, dan pengecekan tanggal disatukan ke `period.contains(...)`.
+
+### D. Contoh Kode Java yang TIDAK MASUK (`Dispensables/src/CsvExporter.java`)
+```java
+int totalCredit = ReportRow.totalCredit(rows);
+```
+* **Analisis Kenapa Aman:** `CsvExporter` dan `ReportService` sama-sama memanggil satu sumber tunggal `ReportRow.totalCredit(rows)` tanpa mengulang loop penjumlahan.
+
+---
+
+## 3. Data Class
+
+### A. Penjelasan Detail & Syarat-Syarat Detail
+* **Definisi:** *Class*/*record* yang **hanya menyimpan data** tanpa memiliki perilaku untuk mengolah datanya sendiri, sehingga logika pemrosesannya tersebar ke *class* lain.
+* **Syarat Detail MASUK:** *Class*/*record* domain hanya berisi deklarasi atribut/getter tanpa method perilaku, sementara *class* lain berulang kali memanggil *getter*-nya untuk memvalidasi atau menghitung data tersebut.
+* **Syarat Detail TIDAK MASUK:** *Class*/*record* transfer data murni (DTO / *value record* sederhana seperti `Member`) yang memang hanya menyimpan atribut deskriptif tanpa logika yang tercecer di luar.
+* **Resep Refactoring Utama:** **Move Method**, **Extract Method**, **Encapsulate Field / Collection**.
+
+### B. Contoh Kode Java yang MASUK (`Dispensables/Latihan_Dispensables_Java/src/ReportPeriod.java`)
+```java
+public record ReportPeriod(LocalDate start, LocalDate end) {}
+
+// Sementara pengecekan rentangnya dikerjakan di luar (ReportService.java):
+if (deposit.date().compareTo(period.start()) >= 0
+        && deposit.date().compareTo(period.end()) <= 0) { ... }
+```
+* **Analisis Pelanggaran:** `ReportPeriod` hanya menjadi wadah pasif `start` dan `end`, padahal pengecekan apakah suatu tanggal masuk dalam periode tersebut adalah tanggung jawab alami `ReportPeriod`.
+
+### C. Kode Pembenarannya (`Dispensables/src/ReportPeriod.java`)
+```java
+import java.time.LocalDate;
+
+public record ReportPeriod(LocalDate start, LocalDate end) {
+    boolean contains(LocalDate date) {
+        return !date.isBefore(start) && !date.isAfter(end);
+    }
+}
+```
+* **Penjelasan Perubahan:** Perilaku `contains(LocalDate date)` ditambahkan ke `ReportPeriod.java`, lalu `countInPeriod` dan `reportRows` di `ReportService.java` cukup memanggil `period.contains(deposit.date())`.
+
+### D. Contoh Kode Java yang TIDAK MASUK (`Dispensables/src/Member.java`)
+```java
+public record Member(String id, String name) {}
+```
+* **Analisis Kenapa Aman:** `Member` adalah `record` immutable yang hanya membawa identitas anggota (`id`, `name`) tanpa ada logika bisnis milik `Member` yang tercecer di *class* lain.
+
+---
+
+## 4. Dead Code
+
+### A. Penjelasan Detail & Syarat-Syarat Detail
+* **Definisi:** Variabel, parameter, *field*, *method*, atau *class* yang sudah tidak pernah digunakan lagi.
+* **Syarat Detail MASUK:** *Method*, *field*, atau *import* yang tidak pernah dipanggil atau dirujuk dari bagian mana pun di proyek.
+* **Syarat Detail TIDAK MASUK:** *Entry point* program seperti `public static void main(String[] args)`.
+* **Resep Refactoring Utama:** **Delete Unused Code**.
+
+### B. Contoh Kode Java yang MASUK (`Dispensables/Latihan_Dispensables_Java/src/DepositLedger.java`)
+```java
+import java.time.LocalDate;
+...
+public final class DepositLedger {
+    ...
+    // Method ini tidak pernah dipanggil oleh Main, ReportService, maupun class lain
+    int weeklyCount(LocalDate weekStart) {
+        return (int) entries.stream()
+                .filter(entry -> !entry.date().isBefore(weekStart)
+                        && entry.date().isBefore(weekStart.plusDays(7)))
+                .count();
+    }
+}
+```
+* **Analisis Pelanggaran:** `weeklyCount(LocalDate weekStart)` beserta `import java.time.LocalDate;` tidak pernah digunakan di mana pun dalam aplikasi.
+
+### C. Kode Pembenarannya (`Dispensables/src/DepositLedger.java`)
+```java
+import java.util.ArrayList;
+import java.util.List;
+
+public final class DepositLedger {
+    private final List<Deposit> entries = new ArrayList<>();
+
+    void add(Deposit deposit) {
+        entries.add(deposit);
+    }
+
+    List<Deposit> entries() {
+        return List.copyOf(entries);
+    }
+}
+```
+* **Penjelasan Perubahan:** Method `weeklyCount(LocalDate)` dan `import java.time.LocalDate;` yang tidak terpakai dihapus dari `DepositLedger.java`.
+
+### D. Contoh Kode Java yang TIDAK MASUK (`Dispensables/src/Main.java`)
+```java
+public final class Main {
+    public static void main(String[] args) { ... }
+}
+```
+* **Analisis Kenapa Aman:** `main` tidak dipanggil oleh *class* Java lain, tetapi merupakan titik masuk eksekusi JVM.
+
+---
+
+## 5. Lazy Class
+
+### A. Penjelasan Detail & Syarat-Syarat Detail
+* **Definisi:** *Class* yang memiliki fungsionalitas terlalu sedikit sehingga tidak sepadan dengan biaya pemeliharaan keberadaan *class* tersebut.
+* **Syarat Detail MASUK:** *Class* hanya berisi 1 *method* singkat (1 baris) dan hanya dipakai oleh satu *class* lain.
+* **Syarat Detail TIDAK MASUK:** *Class* kecil yang tetap dibutuhkan untuk kontrak polimorfisme (*Strategy* / *Null Object*) atau validasi domain penting.
+* **Resep Refactoring Utama:** **Inline Class** (atau **Collapse Hierarchy**).
+
+### B. Contoh Kode Java yang MASUK (`Dispensables/Latihan_Dispensables_Java/src/ReportTitleBuilder.java`)
+```java
+// ReportTitleBuilder.java
+public final class ReportTitleBuilder {
+    String build(ReportPeriod period) {
+        return "Laporan setoran " + period.start() + " s.d. " + period.end();
+    }
+}
+
+// Dipakai hanya oleh ReportService.java:
+private final ReportTitleBuilder titles = new ReportTitleBuilder();
+...
+return titles.build(period) + "\nSetoran tercatat: " + countInPeriod(period) ...
+```
+* **Analisis Pelanggaran:** `ReportTitleBuilder` hanya memiliki 1 *method* berisi 1 baris penyusunan string dan hanya dipakai di `ReportService.dashboard(...)`.
+
+### C. Kode Pembenarannya (`Dispensables/src/ReportService.java`)
+```java
+String dashboard(ReportPeriod period, List<ReportRow> rows) {
+    int totalCredit = ReportRow.totalCredit(rows);
+    return "Laporan setoran " + period.start() + " s.d. " + period.end()
+            + "\nSetoran tercatat: " + countInPeriod(period)
+            + "\nSetoran masuk laporan: " + rows.size()
+            + "\nTotal kredit: Rp" + totalCredit;
+}
+```
+* **Penjelasan Perubahan:** Menggunakan **Inline Class**, penyusunan judul laporan digabungkan langsung ke `dashboard(...)` di `ReportService.java` dan file `ReportTitleBuilder.java` dihapus.
+
+### D. Contoh Kode Java yang TIDAK MASUK (`Dispensables/src/CsvExporter.java`)
+```java
+public final class CsvExporter {
+    String render(List<ReportRow> rows) { ... }
+    private String escape(String field) { ... }
+}
+```
+* **Analisis Kenapa Aman:** `CsvExporter` memiliki tanggung jawab format CSV yang utuh (header, baris, total, dan *escaping* karakter khusus), sehingga layak berdiri sebagai *class* tersendiri.
+
+---
+
+## 6. Speculative Generality
+
+### A. Penjelasan Detail & Syarat-Syarat Detail
+* **Definisi:** Terjadi ketika programmer membuat abstraksi, *hook method*, atau hierarki yang tidak dipakai saat ini karena berspekulasi akan dibutuhkan di masa depan.
+* **Syarat Detail MASUK:** `abstract class` yang hanya punya 1 *subclass* konkret, lengkap dengan *hook method* kosong atau selalu mengembalikan nilai default tanpa pernah di-*override*.
+* **Syarat Detail TIDAK MASUK:** Abstraksi yang memang sudah dipakai oleh dua atau lebih implementasi konkret yang aktif saat ini.
+* **Resep Refactoring Utama:** **Collapse Hierarchy**, **Inline Class / Method**, **Remove Parameter**.
+
+### B. Contoh Kode Java yang MASUK (`Dispensables/Latihan_Dispensables_Java/src/ExportTemplate.java`)
+```java
+public abstract class ExportTemplate {
+    final String export(List<ReportRow> rows) {
+        validateSettings();
+        return render(rows) + footer();
+    }
+
+    protected void validateSettings() {}
+
+    protected String footer() {
+        return "";
+    }
+
+    protected abstract String render(List<ReportRow> rows);
+}
+
+// CsvExporter.java
+public final class CsvExporter extends ExportTemplate {
+    @Override
+    protected String render(List<ReportRow> rows) { ... }
+}
+```
+* **Analisis Pelanggaran:** `ExportTemplate` menyiapkan *Template Method* dengan `validateSettings()` kosong dan `footer()` selalu `""`, padahal hanya ada satu *subclass* (`CsvExporter`).
+
+### C. Kode Pembenarannya (`Dispensables/src/CsvExporter.java`)
+```java
+// ExportTemplate.java dihapus; CsvExporter berdiri sendiri tanpa extends
+public final class CsvExporter {
+    String render(List<ReportRow> rows) {
+        int totalCredit = ReportRow.totalCredit(rows);
+        StringBuilder csv = new StringBuilder("Nama,Kategori,BeratKg,Kredit\n");
+        for (ReportRow row : rows) {
+            csv.append(escape(row.memberName())).append(',')
+                    .append(escape(row.categoryName())).append(',')
+                    .append(row.weightKg()).append(',')
+                    .append(row.credit()).append('\n');
+        }
+        return csv.append("TOTAL,,,").append(totalCredit).toString();
+    }
+
+    private String escape(String field) { ... }
+}
+
+// Di Main.java
+System.out.println(new CsvExporter().render(rows));
+```
+* **Penjelasan Perubahan:** Melalui **Collapse Hierarchy**, `extends ExportTemplate` dan `@Override` dilepas dari `CsvExporter.java`, `Main.java` memanggil `new CsvExporter().render(rows)`, dan `ExportTemplate.java` dihapus.
+
+### D. Contoh Kode Java yang TIDAK MASUK (`OOA/src/DeliveryType.java`)
+```java
+// Contoh kontras yang sah di proyek lain (OOA/src): punya 2 implementasi nyata
+public interface DeliveryType { ... }
+// Diimplementasikan oleh RegulerTypeDelivery dan ExpressTypeDelivery
+```
+* **Analisis Kenapa Aman:** Abstraksi `DeliveryType` di `OOA/src` bukan spekulasi masa depan karena benar-benar dipakai oleh dua implementasi nyata (`RegulerTypeDelivery` dan `ExpressTypeDelivery`).

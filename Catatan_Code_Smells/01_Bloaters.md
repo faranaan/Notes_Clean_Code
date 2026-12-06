@@ -1,0 +1,374 @@
+# Code Smell: Bloaters
+
+Ringkasan lengkap 5 faktor **Bloaters** berdasarkan materi `09 - Code Smell_ Bloaters.pdf`, beserta studi kasus nyata dari [`Bloaters/Latihan_Bloaters_Java/src`](../Bloaters/Latihan_Bloaters_Java/src) (sebelum *refactoring*) dan [`Bloaters/src`](../Bloaters/src) (sesudah *refactoring*).
+
+---
+
+## 1. Long Method
+
+### A. Penjelasan Detail & Syarat-Syarat Detail
+* **Definisi & Prinsip yang Dilanggar:** *Long Method* adalah *method* yang memiliki terlalu banyak baris kode (*lines of code*), umumnya lebih dari **10 baris**, karena menumpuk beberapa tugas atau level abstraksi yang berbeda dalam satu blok eksekusi. *Smell* ini melanggar **KISS** (*Keep It Simple, Stupid*) serta **SRP** (*Single Responsibility Principle*).
+* **Syarat Detail MASUK (Terkena Bloater):**
+  1. Jumlah baris di dalam tubuh *method* lebih dari 10 baris.
+  2. Terdapat beberapa langkah logika terpisah (misalnya validasi input, kalkulasi/cek ketersediaan, lalu penyimpanan) yang masing-masing dapat dinamai sebagai sub-tugas tersendiri.
+  3. Banyak variabel lokal sementara, percabangan bersarang, atau perulangan yang mencampur berbagai tanggung jawab.
+* **Syarat Detail TIDAK MASUK (Aman / Pengecualian):**
+  1. Panjang tubuh *method* $\le 10$ baris.
+  2. Panjang *method* $> 10$ baris, tetapi berisi satu algoritma utuh yang tidak dapat dipecah tanpa merusak keterbacaan atau alur eksekusinya.
+* **Resep Refactoring Utama:** **Extract Method**, **Replace Temp with Query**, **Introduce Parameter Object / Preserve Whole Object**, **Decompose Conditional**, **Replace Method with Method Object**.
+
+### B. Contoh Kode Java yang MASUK (`Bloaters/Latihan_Bloaters_Java/src/LoanRequestService.java`)
+```java
+LoanRequest submitRequest(Student student, String equipmentCode, LocalDate submittedOn,
+                          LocalDate startDate, LocalDate endDate, String purpose) {
+    if (student == null || student.id().isBlank()) {
+        throw new IllegalArgumentException("Peminjam wajib diisi.");
+    }
+    if (purpose == null || purpose.isBlank()) {
+        throw new IllegalArgumentException("Tujuan peminjaman wajib diisi.");
+    }
+    if (startDate == null || endDate == null) {
+        throw new IllegalArgumentException("Periode peminjaman wajib diisi.");
+    }
+    if (startDate.isBefore(submittedOn) || endDate.isBefore(startDate)) {
+        throw new IllegalArgumentException("Periode peminjaman tidak valid.");
+    }
+    long loanDays = ChronoUnit.DAYS.between(startDate, endDate) + 1;
+    if (loanDays > 7) {
+        throw new IllegalArgumentException("Peminjaman maksimal tujuh hari.");
+    }
+    Equipment equipment = inventory.findEquipment(equipmentCode);
+    if (!inventory.isAvailable(equipment, startDate, endDate)) {
+        throw new IllegalArgumentException("Alat sudah dipesan pada periode tersebut.");
+    }
+
+    int id = repository.nextId();
+    LoanRequest request = new LoanRequest(id, student, equipment, submittedOn,
+            startDate, endDate, purpose.strip());
+    repository.save(request);
+    return request;
+}
+```
+* **Analisis Pelanggaran:** `submitRequest` memiliki **26 baris** (di atas batas 10 baris) dan mencampur **3 tanggung jawab berbeda** sekaligus: validasi data pemohon/periode, pencarian & pengecekan ketersediaan alat di `Inventory`, serta pembuatan & penyimpanan `LoanRequest`.
+
+### C. Kode Pembenarannya (`Bloaters/src/LoanRequestService.java`)
+```java
+LoanRequest submitRequest(String equiepmentCode, DetailLoanRequest detail) {
+    validateDetail(detail);
+    Equipment equipment = findAvailableEquipment(equiepmentCode, detail.period());
+
+    return saveNewRequest(equipment, detail);
+}
+
+private void validateDetail(DetailLoanRequest detail){
+    if (detail.student() == null || detail.student().id().isBlank()) {
+        throw new IllegalArgumentException("Peminjam wajib diisi.");
+    }
+    if (detail.purpose() == null || detail.purpose().isBlank()) {
+        throw new IllegalArgumentException("Tujuan peminjaman wajib diisi.");
+    }
+    if (detail.period().starDate().isBefore(detail.submittedOn())) {
+        throw new IllegalArgumentException("Periode peminjaman tidak valid");
+    }
+    long loanDays = detail.period().days();
+    if (loanDays > MAX_LOAN_DAYS) {
+        throw new IllegalArgumentException("Peminjaman maksimal tujuh hari.");
+    }
+}
+
+private Equipment findAvailableEquipment(String equipmentCode, DateRange period){
+    Equipment equipment = inventory.findEquipment(equipmentCode);
+    if (!inventory.isAvailable(equipment, period)) {
+        throw new IllegalArgumentException("Alat sudah dipesan pada periode tersebut.");
+    }
+
+    return equipment;
+}
+
+private LoanRequest saveNewRequest(Equipment equipment, DetailLoanRequest detail){
+    int id = repository.nextId();
+    DetailLoanRequest cleanDetail = new DetailLoanRequest(detail.student(), detail.submittedOn(), detail.period(), detail.purpose().strip());
+    LoanRequest request = new LoanRequest(id, equipment, cleanDetail);
+    repository.save(request);
+    return request;
+}
+```
+* **Penjelasan Perubahan:** Melalui **Extract Method**, `submitRequest` disederhanakan menjadi **3 baris** pemanggilan sub-tugas (`validateDetail`, `findAvailableEquipment`, `saveNewRequest`). Validasi `null` dan urutan tanggal dipindahkan ke `DateRange`, dan angka `7` diganti konstanta `MAX_LOAN_DAYS`.
+
+### D. Contoh Kode Java yang TIDAK MASUK (`Bloaters/src/Inventory.java`)
+```java
+boolean isAvailable(Equipment item, DateRange period) {
+    for (Reservation reservation : reservations) {
+        if (reservation.equipment().equals(item)
+                && reservation.period().overlaps(period)) {
+            return false;
+        }
+    }
+    return true;
+}
+```
+* **Analisis Kenapa Aman:** *Method* `isAvailable` hanya **8 baris** ($\le 10$ baris) dan fokus pada **satu tugas tunggal** (mengecek bentrok reservasi).
+
+---
+
+## 2. Large Class
+
+### A. Penjelasan Detail & Syarat-Syarat Detail
+* **Definisi & Prinsip yang Dilanggar:** *Large Class* (*God Class*) adalah *class* yang menumpuk terlalu banyak *field*, *method*, dan tanggung jawab di luar peran utamanya. Melanggar **KISS** dan **SRP**.
+* **Syarat Detail MASUK (Terkena Bloater):**
+  1. Terdapat dua atau lebih kelompok *field* dan *method* dalam satu *class* yang melayani peran bisnis berbeda.
+  2. Perubahan pada satu aturan bisnis memaksa mengubah *class* yang juga mengurus alur transaksi utama.
+* **Syarat Detail TIDAK MASUK (Aman / Pengecualian):**
+  1. *Class* memiliki beberapa *method*, tetapi seluruhnya bekerja sama melayani **satu tanggung jawab tunggal yang kohesif**.
+* **Resep Refactoring Utama:** **Extract Class**, **Extract Subclass**, **Extract Interface**, **Duplicate Observed Data**.
+
+### B. Contoh Kode Java yang MASUK (`Bloaters/Latihan_Bloaters_Java/src/LoanRequestService.java`)
+```java
+public final class LoanRequestService {
+    private final Inventory inventory;
+    private final LoanRequestRepository repository;
+    private final NotificationService notifications;
+
+    // Kelompok 1: Alur pengajuan & persetujuan peminjaman
+    LoanRequest submitRequest(...) { ... }
+    LoanRequest findRequest(int requestId) { ... }
+    boolean approveRequest(...) { ... }
+
+    // Kelompok 2: Pembuatan & pemformatan laporan bulanan
+    String generateMonthlySummary(YearMonth month) {
+        List<LoanRequest> requests = selectRequestsForMonth(month);
+        Map<String, Integer> totals = countRequestsByStatus(requests);
+        return formatSummary(month, totals);
+    }
+
+    private List<LoanRequest> selectRequestsForMonth(YearMonth month) { ... }
+    private Map<String, Integer> countRequestsByStatus(List<LoanRequest> requests) { ... }
+    private String formatSummary(YearMonth month, Map<String, Integer> totals) { ... }
+}
+```
+* **Analisis Pelanggaran:** `LoanRequestService` mencampur **2 tanggung jawab berbeda**: mengelola alur pengajuan/persetujuan peminjaman **dan** menyusun laporan ringkasan bulanan.
+
+### C. Kode Pembenarannya (`Bloaters/src/LoanSummaryReport.java`)
+```java
+public class LoanSummaryReport {
+    String generate(List<LoanRequest> allRequest, YearMonth month) {
+        List<LoanRequest> requests = selectRequestsForMonth(allRequest, month);
+        Map<LoanStatus, Integer> totals = countRequestsByStatus(requests);
+        return formatSummary(month, totals);
+    }
+
+    private List<LoanRequest> selectRequestsForMonth(List<LoanRequest> allRequest, YearMonth month) {
+        return allRequest.stream()
+                .filter(request -> YearMonth.from(request.detail.submittedOn()).equals(month))
+                .toList();
+    }
+
+    private Map<LoanStatus, Integer> countRequestsByStatus(List<LoanRequest> requests) {
+        Map<LoanStatus, Integer> totals = new LinkedHashMap<>();
+        totals.put(LoanStatus.APPROVED, 0);
+        totals.put(LoanStatus.PENDING, 0);
+        for (LoanRequest request : requests) {
+            totals.merge(request.status, 1, Integer::sum);
+        }
+        return totals;
+    }
+
+    private String formatSummary(YearMonth month, Map<LoanStatus, Integer> totals) {
+        StringBuilder summary = new StringBuilder("Ringkasan " + month);
+        totals.forEach((status, count) -> summary.append("\n").append(status.label()));
+        return summary.toString();
+    }
+}
+```
+* **Penjelasan Perubahan:** Menggunakan **Extract Class**, seluruh logika laporan bulanan dipindahkan ke `LoanSummaryReport.java`, dan `LoanRequestController` memanggil `summaryReport.generate(repository.all(), month)`.
+
+### D. Contoh Kode Java yang TIDAK MASUK (`Bloaters/src/Inventory.java`)
+```java
+public final class Inventory {
+    private final List<Equipment> equipment;
+    private final List<Reservation> reservations = new ArrayList<>();
+
+    Inventory(List<Equipment> equipment) {
+        this.equipment = List.copyOf(equipment);
+    }
+
+    Equipment findEquipment(String code) { ... }
+    boolean isAvailable(Equipment item, DateRange period) { ... }
+    void reserve(int requestId, Equipment item, DateRange period) { ... }
+    int reservationCount() { return reservations.size(); }
+}
+```
+* **Analisis Kenapa Aman:** Seluruh *method* di `Inventory` bekerja sama mengelola **satu domain tunggal yang kohesif** (daftar alat dan jadwal reservasinya).
+
+---
+
+## 3. Long Parameter List
+
+### A. Penjelasan Detail & Syarat-Syarat Detail
+* **Definisi & Prinsip yang Dilanggar:** *Long Parameter List* terjadi ketika sebuah *method* atau *constructor* mendeklarasikan **lebih dari 4 parameter** (5 parameter ke atas). Melanggar **KISS** dan **SRP**.
+* **Syarat Detail MASUK (Terkena Bloater):** Jumlah parameter $> 4$.
+* **Syarat Detail TIDAK MASUK (Aman / Pengecualian):** Jumlah parameter $\le 4$.
+* **Resep Refactoring Utama:** **Introduce Parameter Object**, **Preserve Whole Object**, **Replace Parameter with Method Call**.
+
+### B. Contoh Kode Java yang MASUK (`Bloaters/Latihan_Bloaters_Java/src`)
+```java
+// Di LoanRequestService.java (6 parameter)
+LoanRequest submitRequest(Student student, String equipmentCode, LocalDate submittedOn,
+                          LocalDate startDate, LocalDate endDate, String purpose) { ... }
+
+// Di LoanRequestService.java (6 parameter)
+boolean approveRequest(int requestId, String studentId, Equipment equipment,
+                       LocalDate startDate, LocalDate endDate, String staffId) { ... }
+
+// Di LoanRequest.java (7 parameter)
+LoanRequest(int id, Student student, Equipment equipment, LocalDate submittedOn,
+            LocalDate startDate, LocalDate endDate, String purpose) { ... }
+```
+* **Analisis Pelanggaran:** `submitRequest` (6 parameter), `approveRequest` (6 parameter), dan constructor `LoanRequest` (7 parameter) seluruhnya melebihi batas 4 parameter.
+
+### C. Kode Pembenarannya (`Bloaters/src`)
+```java
+// 1. Introduce Parameter Object -> DetailLoanRequest.java & DateRange.java
+public record DetailLoanRequest(Student student, LocalDate submittedOn, DateRange period, String purpose) {}
+
+// 2. LoanRequestService.java (6 parameter -> 2 parameter)
+LoanRequest submitRequest(String equiepmentCode, DetailLoanRequest detail) { ... }
+boolean approveRequest(int requestId, String staffId) { ... }
+
+// 3. LoanRequest.java (7 parameter -> 3 parameter)
+LoanRequest(int id, Equipment equipment, DetailLoanRequest detail) { ... }
+```
+* **Penjelasan Perubahan:** Melalui **Introduce Parameter Object**, parameter formulir dibungkus ke `DetailLoanRequest` & `DateRange`; pada `approveRequest`, parameter yang sudah ada di `LoanRequest` dihapus sehingga tersisa 2 parameter (`requestId`, `staffId`).
+
+### D. Contoh Kode Java yang TIDAK MASUK (`Bloaters/src/Inventory.java`)
+```java
+void reserve(int requestId, Equipment item, DateRange period) {
+    reservations.add(new Reservation(requestId, item, period));
+}
+```
+* **Analisis Kenapa Aman:** Hanya memiliki **3 parameter** ($\le 4$ parameter).
+
+---
+
+## 4. Primitive Obsession
+
+### A. Penjelasan Detail & Syarat-Syarat Detail
+* **Definisi & Prinsip yang Dilanggar:** Penggunaan tipe primitif atau `String` mentah untuk merepresentasikan konsep domain yang seharusnya memiliki tipe, kontrak, atau aturan validasi tersendiri. Melanggar **KISS**, **SRP**, dan **DbC** (*Design by Contract*).
+* **Syarat Detail MASUK:** Memakai `String`/`int` mentah untuk *type code*/status bercabang, atau menggabung data terstruktur ke satu `String`.
+* **Syarat Detail TIDAK MASUK:** Tipe primitif/`String` dipakai untuk atribut deskriptif sederhana (`id`, `name`, `email`).
+* **Resep Refactoring Utama:** **Replace Data Value with Object**, **Replace Type Code with Class / Enum**, **Replace Type Code with Subclasses / State-Strategy**, **Replace Array with Object**.
+
+### B. Contoh Kode Java yang MASUK (`Bloaters/Latihan_Bloaters_Java/src`)
+```java
+// Di LoanRequest.java
+String status = "Menunggu Persetujuan";
+
+void markApproved(String staffId) {
+    status = "Disetujui";
+    approvedBy = staffId;
+}
+
+// Di LoanRequestService.java
+if (!"Menunggu Persetujuan".equals(request.status)
+        || !inventory.isAvailable(equipment, startDate, endDate)) {
+    return false;
+}
+```
+* **Analisis Pelanggaran:** Status peminjaman memakai `String` mentah `"Menunggu Persetujuan"` dan `"Disetujui"` yang rawan *typo* dan tidak *type-safe*.
+
+### C. Kode Pembenarannya (`Bloaters/src/LoanStatus.java`)
+```java
+public enum LoanStatus {
+    PENDING("Menunggu Persetujuan"),
+    APPROVED("Disetujui");
+
+    private final String label;
+
+    LoanStatus(String label){
+        this.label = label;
+    }
+
+    public String label(){
+        return label;
+    }
+}
+
+// Di LoanRequest.java
+LoanStatus status = LoanStatus.PENDING;
+
+void markApproved(String staffId) {
+    status = LoanStatus.APPROVED;
+    approvedBy = staffId;
+}
+
+boolean isPending() {
+    return status == LoanStatus.PENDING;
+}
+```
+* **Penjelasan Perubahan:** Melalui **Replace Type Code with Enum**, `String status` diganti menjadi `LoanStatus`, pengecekan menjadi `request.isPending()`, dan laporan memakai `Map<LoanStatus, Integer>`.
+
+### D. Contoh Kode Java yang TIDAK MASUK (`Bloaters/src/Student.java`)
+```java
+public record Student(String id, String name, String email) {}
+```
+* **Analisis Kenapa Aman:** `id` dan `name` menggunakan `String` sebagai atribut deskriptif sederhana, bukan *type code* bercabang.
+
+---
+
+## 5. Data Clumps
+
+### A. Penjelasan Detail & Syarat-Syarat Detail
+* **Definisi & Prinsip yang Dilanggar:** Sekelompok variabel yang saling terikat secara makna dan selalu muncul berulang bersama-sama di beberapa *class* atau parameter *method*. Melanggar **KISS** dan **SRP**.
+* **Syarat Detail MASUK:** Minimal 2 variabel yang berkaitan erat muncul berulang secara bersamaan di lebih dari satu tempat.
+* **Syarat Detail TIDAK MASUK:** Atribut hanya mendefinisikan satu entitas tunggal dan tidak diulang-ulang sebagai kelompok di banyak tempat.
+* **Resep Refactoring Utama:** **Extract Class**, **Introduce Parameter Object**, **Preserve Whole Object**.
+
+### B. Contoh Kode Java yang MASUK (`Bloaters/Latihan_Bloaters_Java/src`)
+```java
+// 1. Di LoanRequest.java
+final LocalDate startDate;
+final LocalDate endDate;
+
+// 2. Di Reservation.java
+public record Reservation(int requestId, Equipment equipment,
+                          LocalDate startDate, LocalDate endDate) {}
+
+// 3. Di Inventory.java
+boolean isAvailable(Equipment item, LocalDate startDate, LocalDate endDate) { ... }
+void reserve(int requestId, Equipment item, LocalDate startDate, LocalDate endDate) { ... }
+```
+* **Analisis Pelanggaran:** Pasangan `LocalDate startDate` dan `LocalDate endDate` selalu muncul berbarengan di `LoanRequest`, `Reservation`, `Inventory`, `LoanRequestService`, dan `LoanRequestController`.
+
+### C. Kode Pembenarannya (`Bloaters/src/DateRange.java`)
+```java
+public record DateRange(LocalDate starDate, LocalDate endDate) {
+    public DateRange{
+        if (starDate == null || endDate == null) {
+            throw new IllegalArgumentException("Periode peminjaman wajib diisi.");
+        }
+        if (endDate.isBefore(starDate)) {
+            throw new IllegalArgumentException("Periode peminjaman tidak valid.");
+        }
+    }
+
+    public boolean overlaps(DateRange other) {
+        return !starDate.isAfter(other.endDate) && !endDate.isBefore(other.starDate);
+    }
+
+    public long days() {
+        return ChronoUnit.DAYS.between(starDate, endDate) + 1;
+    }
+}
+
+// Reservation.java & Inventory.java setelah memakai DateRange
+public record Reservation(int requestId, Equipment equipment, DateRange period) {}
+boolean isAvailable(Equipment item, DateRange period) { ... }
+void reserve(int requestId, Equipment item, DateRange period) { ... }
+```
+* **Penjelasan Perubahan:** Pasangan `startDate` dan `endDate` diekstrak menjadi `record DateRange` lengkap dengan validasi periode, `overlaps(...)`, dan `days()`.
+
+### D. Contoh Kode Java yang TIDAK MASUK (`Bloaters/src/Student.java`)
+```java
+public record Student(String id, String name, String email) {}
+```
+* **Analisis Kenapa Aman:** `id`, `name`, dan `email` sudah langsung dibungkus di dalam satu entitas `Student` dan tidak dipecah-pecah lalu diulang bersama-sama sebagai parameter terpisah di banyak *class* lain.
