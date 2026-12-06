@@ -100,6 +100,10 @@ public final class RegistrationDesk {
         }
     }
 }
+
+// Main.java (memanggil DailyReport untuk laporan, bukan RegistrationDesk)
+DailyReport report = new DailyReport(ledger);
+System.out.println(report.buildDailyReport(LocalDate.of(2026, 11, 23)));
 ```
 * **Penjelasan Perubahan:** Melalui **Extract Class**, seluruh logika laporan harian dipindahkan ke `DailyReport.java`, sehingga `RegistrationDesk.java` hanya punya satu alasan untuk berubah.
 
@@ -140,21 +144,42 @@ public class DailyReport {
 ### B. Contoh Kode Java yang MASUK (`Change_Preventers/Latihan_Change_Preventers_Java/src`)
 ```java
 // 1. Di PricePreview.java
-int discount = attendee.campusMember() ? 10_000 : 0;
-return "Estimasi " + attendee.name() + " | Rp" + (workshop.baseFee() - discount);
+public final class PricePreview {
+    String quote(Workshop workshop, Attendee attendee) {
+        int discount = attendee.campusMember() ? 10_000 : 0;
+        return "Estimasi " + attendee.name() + " | Rp" + (workshop.baseFee() - discount);
+    }
+}
 
 // 2. Di PaymentLedger.java
-int discount = attendee.campusMember() ? 10_000 : 0;
-int chargedFee = workshop.baseFee() - discount;
+public final class PaymentLedger {
+    private final List<Integer> payments = new ArrayList<>();
+
+    int recordPayment(Workshop workshop, Attendee attendee) {
+        int discount = attendee.campusMember() ? 10_000 : 0;
+        int chargedFee = workshop.baseFee() - discount;
+        payments.add(chargedFee);
+        return chargedFee;
+    }
+
+    int count() { return payments.size(); }
+    int total() { return payments.stream().mapToInt(Integer::intValue).sum(); }
+}
 
 // 3. Di AdmissionPass.java
-int discount = attendee.campusMember() ? 10_000 : 0;
-int displayedFee = workshop.baseFee() - discount;
+@Override
+public String toString() {
+    int discount = attendee.campusMember() ? 10_000 : 0;
+    int displayedFee = workshop.baseFee() - discount;
+    return "Tiket " + accessCode() + " | " + workshop.title() + " | "
+            + attendee.name() + " | ruang " + room() + " | Rp" + displayedFee;
+}
 ```
 * **Analisis Pelanggaran:** Rumus dan nominal diskon member kampus (`10_000`) tersebar di **3 file berbeda**. Jika diskon berubah, ketiga file harus diubah bersamaan.
 
 ### C. Kode Pembenarannya (`Change_Preventers/src/DiscountMember.java`)
 ```java
+// 1. DiscountMember.java (satu sumber tunggal aturan diskon)
 public class DiscountMember {
     public static final int CAMPUS_DISCOUNT_MEMBER = 10000;
 
@@ -164,8 +189,49 @@ public class DiscountMember {
     }
 }
 
-// Dipanggil dari PricePreview.java, PaymentLedger.java, dan AdmissionPass.java:
-int fee = discountMember.calculateFee(workshop, attendee);
+// 2. PricePreview.java
+public final class PricePreview {
+    private final DiscountMember discountMember = new DiscountMember();
+
+    String quote(Workshop workshop, Attendee attendee) {
+        int fee = discountMember.calculateFee(workshop, attendee);
+        return "Estimasi " + attendee.name() + " | Rp" + fee;
+    }
+}
+
+// 3. PaymentLedger.java
+public final class PaymentLedger {
+    private final List<Integer> payments = new ArrayList<>();
+    private final DiscountMember discountMember = new DiscountMember();
+
+    int recordPayment(Workshop workshop, Attendee attendee) {
+        int chargedFee = discountMember.calculateFee(workshop, attendee);
+        payments.add(chargedFee);
+        return chargedFee;
+    }
+
+    int count() { return payments.size(); }
+    int total() { return payments.stream().mapToInt(Integer::intValue).sum(); }
+}
+
+// 4. AdmissionPass.java
+public final class AdmissionPass {
+    private final Workshop workshop;
+    private final Attendee attendee;
+    private final DiscountMember discountMember = new DiscountMember();
+
+    AdmissionPass(Workshop workshop, Attendee attendee) {
+        this.workshop = workshop;
+        this.attendee = attendee;
+    }
+
+    @Override
+    public String toString() {
+        int displayedFee = discountMember.calculateFee(workshop, attendee);
+        return "Tiket " + workshop.accessCode() + " | " + workshop.title() + " | "
+                + attendee.name() + " | ruang " + workshop.room() + " | Rp" + displayedFee;
+    }
+}
 ```
 * **Penjelasan Perubahan:** Melalui **Move Method** dan **Move Field**, konstanta `CAMPUS_DISCOUNT_MEMBER` serta rumus `calculateFee` dipusatkan di `DiscountMember.java`.
 
@@ -274,6 +340,19 @@ public abstract class Workshop {
 
     AdmissionPass issuePass(Attendee attendee) {
         return new AdmissionPass(this, attendee);
+    }
+}
+
+// CodingWorkshop.java & DesignWorkshop.java
+public final class CodingWorkshop extends Workshop {
+    CodingWorkshop() {
+        super("Coding Dasar", 100_000, "COD", "Lab A");
+    }
+}
+
+public final class DesignWorkshop extends Workshop {
+    DesignWorkshop() {
+        super("Desain Poster", 80_000, "DSN", "Studio B");
     }
 }
 

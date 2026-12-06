@@ -93,12 +93,49 @@ static int totalCredit(List<ReportRow> rows) {
     return total;
 }
 
-// Dipanggil di CsvExporter.java & ReportService.java:
-int totalCredit = ReportRow.totalCredit(rows);
+// Dipanggil di CsvExporter.java:
+String render(List<ReportRow> rows) {
+    int totalCredit = ReportRow.totalCredit(rows);
+    StringBuilder csv = new StringBuilder("Nama,Kategori,BeratKg,Kredit\n");
+    for (ReportRow row : rows) {
+        csv.append(escape(row.memberName())).append(',')
+                .append(escape(row.categoryName())).append(',')
+                .append(row.weightKg()).append(',')
+                .append(row.credit()).append('\n');
+    }
+    return csv.append("TOTAL,,,").append(totalCredit).toString();
+}
+
+// Dipanggil di ReportService.java:
+String dashboard(ReportPeriod period, List<ReportRow> rows) {
+    int totalCredit = ReportRow.totalCredit(rows);
+    return "Laporan setoran " + period.start() + " s.d. " + period.end()
+            + "\nSetoran tercatat: " + countInPeriod(period)
+            + "\nSetoran masuk laporan: " + rows.size()
+            + "\nTotal kredit: Rp" + totalCredit;
+}
 
 // 2. Di ReportPeriod.java (Move Method untuk pengecekan rentang tanggal)
 boolean contains(LocalDate date) {
     return !date.isBefore(start) && !date.isAfter(end);
+}
+
+// Dipanggil di ReportService.java (countInPeriod & reportRows):
+int countInPeriod(ReportPeriod period) {
+    int count = 0;
+    for (Deposit deposit : ledger.entries()) {
+        if (period.contains(deposit.date())) {
+            count++;
+        }
+    }
+    return count;
+}
+
+List<ReportRow> reportRows(ReportPeriod period) {
+    return ledger.entries().stream()
+            .filter(deposit -> period.contains(deposit.date()) && deposit.isReportable())
+            .map(ReportRow::from)
+            .toList();
 }
 ```
 * **Penjelasan Perubahan:** Loop `totalCredit` disatukan ke `ReportRow.totalCredit(rows)`, dan pengecekan tanggal disatukan ke `period.contains(...)`.
@@ -139,12 +176,31 @@ int countInPeriod(ReportPeriod period) {
 
 ### C. Kode Pembenarannya (`Dispensables/src/ReportPeriod.java`)
 ```java
+// ReportPeriod.java
 import java.time.LocalDate;
 
 public record ReportPeriod(LocalDate start, LocalDate end) {
     boolean contains(LocalDate date) {
         return !date.isBefore(start) && !date.isAfter(end);
     }
+}
+
+// ReportService.java (memakai period.contains)
+int countInPeriod(ReportPeriod period) {
+    int count = 0;
+    for (Deposit deposit : ledger.entries()) {
+        if (period.contains(deposit.date())) {
+            count++;
+        }
+    }
+    return count;
+}
+
+List<ReportRow> reportRows(ReportPeriod period) {
+    return ledger.entries().stream()
+            .filter(deposit -> period.contains(deposit.date()) && deposit.isReportable())
+            .map(ReportRow::from)
+            .toList();
 }
 ```
 * **Penjelasan Perubahan:** Perilaku `contains(LocalDate date)` ditambahkan ke `ReportPeriod.java`, lalu `countInPeriod` dan `reportRows` di `ReportService.java` cukup memanggil `period.contains(deposit.date())`.

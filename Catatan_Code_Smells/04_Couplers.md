@@ -164,9 +164,16 @@ public final class NotificationLog {
 
 ### B. Contoh Kode Java yang MASUK (`Couplers/Latihan_Couplers_Java/src/CheckInNotifier.java`)
 ```java
+// Di CheckInNotifier.java (3 rantai: booking -> member -> contact -> email)
 void send(RoomBooking booking) {
     String recipient = booking.member().contact().email();
     log.record("Email ke " + recipient + " | Check-in " + booking.id());
+}
+
+// Di AccessPassPrinter.java (2 rantai: booking -> room -> code)
+void print(RoomBooking booking, int fee) {
+    System.out.printf("Akses %s | ruang %s | masuk %s | Rp%d%n",
+            booking.id(), booking.room().code(), booking.checkedInAt, fee);
 }
 ```
 * **Analisis Pelanggaran:** `CheckInNotifier` melakukan navigasi berantai **3 tingkat** (`booking` $\rightarrow$ `member()` $\rightarrow$ `contact()` $\rightarrow$ `email()`), melebihi batas maksimal 2 rantai.
@@ -194,6 +201,12 @@ void send(RoomBooking booking) {
     String recipient = booking.memberEmail();
     log.record("Email ke " + recipient + " | Check-in " + booking.id());
 }
+
+// Di AccessPassPrinter.java
+void print(RoomBooking booking, int fee) {
+    System.out.printf("Akses %s | ruang %s | masuk %s | Rp%d%n",
+            booking.id(), booking.roomCode(), booking.checkedInAt(), fee);
+}
 ```
 * **Penjelasan Perubahan:** Menggunakan **Hide Delegate**, `Member` dan `RoomBooking` menyediakan method delegasi `email()`, `memberEmail()`, dan `roomCode()`, sehingga `CheckInNotifier` cukup memanggil `booking.memberEmail()`.
 
@@ -219,6 +232,7 @@ int calculateFee() {
 
 ### B. Contoh Kode Java yang MASUK (`Couplers/Latihan_Couplers_Java/src/BookingLookup.java`)
 ```java
+// BookingLookup.java
 public final class BookingLookup {
     private final BookingRepository repository;
 
@@ -230,6 +244,20 @@ public final class BookingLookup {
         return repository.find(bookingId);
     }
 }
+
+// CheckInService.java (bergantung pada BookingLookup)
+private final BookingLookup bookings;
+
+CheckInService(BookingLookup bookings, AccessPassPrinter printer,
+               CheckInNotifier notifier) {
+    this.bookings = bookings;
+    this.printer = printer;
+    this.notifier = notifier;
+}
+
+// Main.java (membungkus repository dengan BookingLookup)
+CheckInService service = new CheckInService(new BookingLookup(repository),
+        new AccessPassPrinter(), new CheckInNotifier(log));
 ```
 * **Analisis Pelanggaran:** 100% isi `BookingLookup` hanyalah satu method `find(bookingId)` yang meneruskan panggilan langsung ke `BookingRepository` tanpa nilai tambah apa pun.
 

@@ -64,7 +64,18 @@ public final class SmsNotifier implements Notifier {
     }
 }
 
-// DispatchService.java
+// DispatchService.java (field & constructor ikut berubah memakai tipe interface Notifier)
+private final Notifier email;
+private final Notifier sms;
+
+DispatchService(RateCalculator rates, DeliveryPromise promises,
+                Notifier email, Notifier sms) {
+    this.rates = rates;
+    this.promises = promises;
+    this.email = email;
+    this.sms = sms;
+}
+
 private String notifyRecipient(Order order, String trackingMessage) {
     Notifier notifier = "EMAIL".equals(order.channel()) ? email : sms;
     return notifier.deliver(order.contact(), "Status pengiriman", trackingMessage);
@@ -116,6 +127,28 @@ public final class DeliveryBicycle extends DispatchVehicle {
     @Override
     String dispatch(Parcel parcel) {
         return parcel.id() + " berangkat dengan sepeda";
+    }
+}
+
+// DeliveryVan.java (memang menggunakan refuel)
+public final class DeliveryVan extends DispatchVehicle {
+    private int fuelLiters;
+
+    @Override
+    void refuel(int liters) {
+        if (liters < 1) {
+            throw new IllegalArgumentException("Jumlah bahan bakar harus positif.");
+        }
+        fuelLiters += liters;
+    }
+
+    @Override
+    String dispatch(Parcel parcel) {
+        if (fuelLiters == 0) {
+            throw new IllegalStateException("Van kehabisan bahan bakar.");
+        }
+        fuelLiters--;
+        return parcel.id() + " berangkat dengan van";
     }
 }
 ```
@@ -179,6 +212,9 @@ public abstract class DispatchVehicle {
 
 ### B. Contoh Kode Java yang MASUK (`OOA/Latihan_OOA_Java/src`)
 ```java
+// Order.java (masih menggunakan String deliveryType)
+public record Order(Parcel parcel, String deliveryType, String contact, String channel) {}
+
 // RateCalculator.java
 public final class RateCalculator {
     int calculate(Order order) {
@@ -212,6 +248,48 @@ public interface DeliveryType {
     int calculateFee(Parcel parcel);
     int estimateHours();
 }
+
+// RegulerTypeDelivery.java
+public final class RegulerTypeDelivery implements DeliveryType {
+    @Override
+    public String label() {
+        return "REGULAR";
+    }
+
+    @Override
+    public int calculateFee(Parcel parcel) {
+        return 8_000 + 2_000 * parcel.weightKg();
+    }
+
+    @Override
+    public int estimateHours() {
+        return 24;
+    }
+}
+
+// ExpressTypeDelivery.java
+public final class ExpressTypeDelivery implements DeliveryType {
+    @Override
+    public String label() {
+        return "EXPRESS";
+    }
+
+    @Override
+    public int calculateFee(Parcel parcel) {
+        return 15_000 + 4_000 * parcel.weightKg();
+    }
+
+    @Override
+    public int estimateHours() {
+        return 4;
+    }
+}
+
+// Order.java (menggunakan tipe DeliveryType, bukan String)
+public record Order(Parcel parcel, DeliveryType deliveryType, String contact, String channel) {}
+
+// Order.java (masih menggunakan String deliveryType)
+public record Order(Parcel parcel, String deliveryType, String contact, String channel) {}
 
 // RateCalculator.java
 public final class RateCalculator {
@@ -282,20 +360,35 @@ public final class DispatchService {
 
 ### C. Kode Pembenarannya (`OOA/src/DispatchService.java`)
 ```java
-void process(Order order, DispatchVehicle vehicle) {
-    int fee = rates.calculate(order);
-    int hours = promises.estimateHours(order);
-    String departure = vehicle.dispatch(order.parcel());
+public final class DispatchService {
+    private final RateCalculator rates;
+    private final DeliveryPromise promises;
+    private final Notifier email;
+    private final Notifier sms;
 
-    String trackingMessage = order.parcel().id() + " | " + order.deliveryType().label()
-            + " | Rp" + fee + " | estimasi " + hours + " jam";
-    System.out.println(departure);
-    System.out.println(notifyRecipient(order, trackingMessage));
-}
+    DispatchService(RateCalculator rates, DeliveryPromise promises,
+                    Notifier email, Notifier sms) {
+        this.rates = rates;
+        this.promises = promises;
+        this.email = email;
+        this.sms = sms;
+    }
 
-private String notifyRecipient(Order order, String trackingMessage) {
-    Notifier notifier = "EMAIL".equals(order.channel()) ? email : sms;
-    return notifier.deliver(order.contact(), "Status pengiriman", trackingMessage);
+    void process(Order order, DispatchVehicle vehicle) {
+        int fee = rates.calculate(order);
+        int hours = promises.estimateHours(order);
+        String departure = vehicle.dispatch(order.parcel());
+
+        String trackingMessage = order.parcel().id() + " | " + order.deliveryType().label()
+                + " | Rp" + fee + " | estimasi " + hours + " jam";
+        System.out.println(departure);
+        System.out.println(notifyRecipient(order, trackingMessage));
+    }
+
+    private String notifyRecipient(Order order, String trackingMessage) {
+        Notifier notifier = "EMAIL".equals(order.channel()) ? email : sms;
+        return notifier.deliver(order.contact(), "Status pengiriman", trackingMessage);
+    }
 }
 ```
 * **Penjelasan Perubahan:** *Field* `trackingMessage` dihapus, dijadikan **variabel lokal** di `process(...)`, lalu dikirim sebagai parameter ke `notifyRecipient(Order order, String trackingMessage)`.
