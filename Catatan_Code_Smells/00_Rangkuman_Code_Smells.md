@@ -200,13 +200,27 @@ class ClassA implements InterfaceB {
 ```
 * **Karena bagian ini:** `ClassA` memakai kata kunci **`implements InterfaceB`** (**Realization `InterfaceB <|.. ClassA`**).
 
+### Aturan Posisi Panah & Simbol (Menempel di `ClassA` atau `ClassB`?)
+
+Agar tidak terbalik saat menggambar atau membaca diagram:
+
+1. **Dependency (`ClassA ..> ClassB`) & Association (`ClassA --> ClassB`):**  
+   **Panah terbuka (`>`) menempel di `ClassB`** (pihak yang dipakai/dirujuk).  
+   *Cara ingat:* Panah selalu **menunjuk ke yang dibutuhkan** oleh `ClassA`.
+2. **Aggregation (`ClassA o-- ClassB`) & Composition (`ClassA *-- ClassB`):**  
+   **Wajik (`o` atau `*`) menempel di `ClassA`** (sang pemilik/wadah), **bukan** di `ClassB`.  
+   *Cara ingat:* Wajik selalu menempel di **"induk wadah/pemilik"** (*whole*), sedangkan garis polosnya mengarah ke **isi/bagian** (*part*).
+3. **Inheritance (`ClassB <|-- ClassA`) & Realization (`InterfaceB <|.. ClassA`):**  
+   **Segitiga kosong (`<|`) menempel di `ClassB` / `InterfaceB`** (sang induk/*superclass*/*interface*), **bukan** di `ClassA`.  
+   *Cara ingat:* Anak (`ClassA`) selalu **"menunjuk ke atas/ke induknya"**.
+
 ### Ringkasan Cepat Membedakan Relasi dari Kode Java
 
-| Ciri yang Terlihat di Kode Java | Relasi UML | Simbol Mermaid |
-|---|---|---|
-| Muncul hanya sebagai parameter, return type, atau variabel lokal *method* | **Dependency** | `..>` |
-| Disimpan sebagai *field* referensi umum/status | **Association** | `-->` |
-| Disimpan sebagai *field* dan objeknya dikirim dari luar (*constructor*/*setter*) | **Aggregation** | `o--` |
-| Disimpan sebagai *field* dan objeknya dibuat sendiri (`new`) di dalam *class* | **Composition** | `*--` |
-| `class ClassA extends ClassB` | **Inheritance** | `<\|--` |
-| `class ClassA implements InterfaceB` | **Realization** | `<\|..` |
+| Ciri yang Terlihat di Kode Java | Relasi UML | Penulisan Mermaid | Simbol Menempel di |
+|---|---|---|---|
+| `ClassB` hanya jadi parameter, return type, atau variabel lokal *method* di `ClassA` | **Dependency** | `ClassA ..> ClassB` | Panah `>` di **`ClassB`** (yang dipakai) |
+| `ClassB` disimpan sebagai *field* referensi umum/status di `ClassA` | **Association** | `ClassA --> ClassB` | Panah `>` di **`ClassB`** (yang dirujuk) |
+| `ClassB` jadi *field* di `ClassA` dan dikirim dari luar (*constructor*/*setter*) | **Aggregation** | `ClassA o-- ClassB` | Wajik `o` di **`ClassA`** (pemilik/wadah) |
+| `ClassB` jadi *field* di `ClassA` dan dibuat sendiri (`new`) di dalam `ClassA` | **Composition** | `ClassA *-- ClassB` | Wajik `*` di **`ClassA`** (pemilik penuh) |
+| `class ClassA extends ClassB` | **Inheritance** | `ClassB <\|-- ClassA` | Segitiga `<\|` di **`ClassB`** (induk) |
+| `class ClassA implements InterfaceB` | **Realization** | `InterfaceB <\|.. ClassA` | Segitiga `<\|` di **`InterfaceB`** (*interface*) |
