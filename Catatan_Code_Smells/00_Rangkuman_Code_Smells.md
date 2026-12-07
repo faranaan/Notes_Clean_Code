@@ -111,3 +111,102 @@ Dokumen ini merangkum seluruh **5 kategori Code Smells** (total **22 faktor**) b
 | **Inline Class / Collapse Hierarchy** | Melebur *class* atau hierarki yang terlalu kecil/spekulatif ke *class* yang lebih tepat | Lazy Class, Shotgun Surgery, Speculative Generality |
 | **Delete Unused Code / Remove Parameter** | Menghapus variabel, *field*, parameter, *method*, atau *class* yang tidak terpakai | Dead Code, Speculative Generality |
 | **Encapsulate Field / Remove Setting Method** | Melindungi akses internal data dan membatasi perubahan nilai yang tak semestinya | Data Class, Inappropriate Intimacy |
+
+---
+
+## Panduan Relasi UML Class Diagram (Untuk Membaca Diagram `01`–`05`)
+
+Bagian ini merangkum perbedaan **6 jenis relasi antarkelas** yang dipakai pada diagram UML di catatan `01` s.d. `05`, diurutkan dari ikatan paling **longgar** ke paling **kuat**, lengkap dengan contoh sederhana `ClassA` dan `ClassB`.
+
+### 1. Dependency (`..>` — Garis putus-putus panah terbuka)
+* **Makna:** *"Memakai sesaat"* (*uses-a*). `ClassA` hanya membutuhkan `ClassB` sementara di dalam sebuah *method*, tanpa menyimpannya sebagai atribut/*field*.
+```java
+class ClassB {
+    void cetak() {}
+}
+
+class ClassA {
+    void proses(ClassB b) {
+        b.cetak();
+    }
+}
+```
+* **Karena bagian ini:** `ClassB` hanya muncul sebagai **parameter *method*** `proses(ClassB b)` (bukan *field* milik `ClassA`), maka hubungannya adalah **Dependency (`ClassA ..> ClassB`)**.
+
+### 2. Association (`-->` — Garis solid panah terbuka)
+* **Makna:** *"Mengenal / terhubung"* (*knows-a* / *has-a* umum). `ClassA` menyimpan referensi ke `ClassB` sebagai data/status miliknya.
+```java
+enum ClassB {
+    AKTIF, NONAKTIF
+}
+
+class ClassA {
+    private ClassB status = ClassB.AKTIF;
+}
+```
+* **Karena bagian ini:** `ClassB` disimpan sebagai ***field* di level class** (`private ClassB status`), sehingga `ClassA` memiliki referensi permanen ke `ClassB` (**Association `ClassA --> ClassB`**).
+
+### 3. Aggregation (`o--` — Garis solid dengan wajik kosong)
+* **Makna:** *"Memiliki bagian secara longgar"* (*whole–part* lemah). `ClassA` menampung/memakai `ClassB`, tetapi **`ClassB` dibuat di luar `ClassA`** sehingga jika objek `ClassA` dihapus, objek `ClassB` tetap bisa hidup sendiri.
+```java
+class ClassB {}
+
+class ClassA {
+    private final ClassB b;
+
+    ClassA(ClassB b) {
+        this.b = b;
+    }
+}
+```
+* **Karena bagian ini:** `ClassB` disimpan sebagai *field* (`private final ClassB b;`), tetapi objeknya **dikirim dari luar lewat *constructor*** `ClassA(ClassB b)`, bukan dibuat di dalam `ClassA` (**Aggregation `ClassA o-- ClassB`**).
+
+### 4. Composition (`*--` — Garis solid dengan wajik penuh)
+* **Makna:** *"Memiliki bagian secara penuh"* (*part-of* kuat). Siklus hidup `ClassB` terikat penuh pada `ClassA`—jika `ClassA` dihancurkan, `ClassB` ikut hilang.
+```java
+class ClassB {}
+
+class ClassA {
+    private final ClassB b = new ClassB();
+}
+```
+* **Karena bagian ini:** `ClassB` disimpan sebagai *field* **dan dibuat langsung di dalam `ClassA`** (`new ClassB()`), sehingga kepemilikannya mutlak (**Composition `ClassA *-- ClassB`**).
+
+### 5. Inheritance / Generalization (`<|--` — Garis solid panah segitiga kosong)
+* **Makna:** *"Adalah jenis dari"* (*is-a*). `ClassA` mewarisi atribut dan *method* dari `ClassB` sebagai induknya.
+```java
+abstract class ClassB {
+    abstract void jalan();
+}
+
+class ClassA extends ClassB {
+    @Override
+    void jalan() {}
+}
+```
+* **Karena bagian ini:** `ClassA` memakai kata kunci **`extends ClassB`** (**Inheritance `ClassB <|-- ClassA`**).
+
+### 6. Realization / Implementation (`<|..` — Garis putus-putus panah segitiga kosong)
+* **Makna:** *"Memenuhi kontrak"* (*can-do*). `ClassA` mengimplementasikan seluruh kontrak *method* yang didefinisikan oleh `InterfaceB`.
+```java
+interface InterfaceB {
+    void kirim();
+}
+
+class ClassA implements InterfaceB {
+    @Override
+    public void kirim() {}
+}
+```
+* **Karena bagian ini:** `ClassA` memakai kata kunci **`implements InterfaceB`** (**Realization `InterfaceB <|.. ClassA`**).
+
+### Ringkasan Cepat Membedakan Relasi dari Kode Java
+
+| Ciri yang Terlihat di Kode Java | Relasi UML | Simbol Mermaid |
+|---|---|---|
+| Muncul hanya sebagai parameter, return type, atau variabel lokal *method* | **Dependency** | `..>` |
+| Disimpan sebagai *field* referensi umum/status | **Association** | `-->` |
+| Disimpan sebagai *field* dan objeknya dikirim dari luar (*constructor*/*setter*) | **Aggregation** | `o--` |
+| Disimpan sebagai *field* dan objeknya dibuat sendiri (`new`) di dalam *class* | **Composition** | `*--` |
+| `class ClassA extends ClassB` | **Inheritance** | `<\|--` |
+| `class ClassA implements InterfaceB` | **Realization** | `<\|..` |
